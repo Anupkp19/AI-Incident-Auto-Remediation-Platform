@@ -1,0 +1,23 @@
+[project]
+name = "ai-incident-auto-remediation-platform"
+version = "1.0.0"
+description = "Multi-agent incident triage and auto-remediation platform (FastAPI microservices, LangGraph, LangChain, Kafka, Redis, PostgreSQL + pgvector)."
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py311"
+extend-exclude = ["deploy/k8s/overlays/demo/demo.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "S", "BLE"]
+ignore = ["S101", "S104", "S105", "S106", "S110", "S311", "S608", "B008", "E501", "ASYNC240"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["iar_common"]

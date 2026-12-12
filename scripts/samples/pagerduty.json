@@ -1,0 +1,17 @@
+{
+  "event": {
+    "event_type": "incident.triggered",
+    "occurred_at": "2026-12-12T06:49:54.071863+00:00",
+    "data": {
+      "id": "PD-Q1W2E3",
+      "title": "checkout-api HTTP 5xx error rate above 5%",
+      "service": {
+        "summary": "checkout-api"
+      },
+      "priority": {
+        "summary": "P1"
+      },
+      "description": "Error rate 18% over 5m on POST /v1/checkout"
+    }
+  }
+}

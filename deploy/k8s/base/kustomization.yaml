@@ -1,0 +1,43 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: iar
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: iar
+      app.kubernetes.io/managed-by: kustomize
+    includeSelectors: false
+    includeTemplates: true
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - rbac.yaml
+  - policies.yaml
+  - migrate-job.yaml
+  - ingestion.yaml
+  - orchestrator.yaml
+  - executor.yaml
+  - critic.yaml
+  - tools.yaml
+  - ticketing.yaml
+  - iar-chat.yaml
+  - actuator.yaml
+  - pdb.yaml
+  - hpa.yaml
+  - ingress.yaml
+images:
+  - name: iar/ingestion
+    newTag: "1.0.0"
+  - name: iar/orchestrator
+    newTag: "1.0.0"
+  - name: iar/executor
+    newTag: "1.0.0"
+  - name: iar/critic
+    newTag: "1.0.0"
+  - name: iar/tools
+    newTag: "1.0.0"
+  - name: iar/ticketing
+    newTag: "1.0.0"
+  - name: iar/iar-chat
+    newTag: "1.0.0"
+  - name: iar/actuator
+    newTag: "1.0.0"

@@ -1,0 +1,20 @@
+{
+  "Type": "Notification",
+  "Message": {
+    "AlarmName": "auth-service-ALB-5xx",
+    "NewStateValue": "ALARM",
+    "StateChangeTime": "2026-12-12T06:49:54.071887+00:00",
+    "AlarmDescription": "warning ALB 502s on auth-service",
+    "NewStateReason": "Threshold crossed: 7 datapoints > 10",
+    "AlarmArn": "arn:aws:cloudwatch:eu-west-1:123456789012:alarm:auth-service-ALB-5xx",
+    "Trigger": {
+      "MetricName": "HTTPCode_Target_5XX_Count",
+      "Dimensions": [
+        {
+          "name": "ServiceName",
+          "value": "auth-service"
+        }
+      ]
+    }
+  }
+}

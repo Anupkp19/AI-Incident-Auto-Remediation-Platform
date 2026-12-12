@@ -1,0 +1,30 @@
+# Every service runs as iar-service (no Kubernetes API access, token not mounted).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: iar-service
+automountServiceAccountToken: false
+---
+# The actuator is the only workload allowed to change other workloads.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: iar-actuator
+---
+# Least privilege for ACTUATOR_BACKEND=kubernetes: read/patch Deployments, scale them,
+# read ReplicaSets (rollback to the previous revision). Bind it with a RoleBinding in each
+# namespace the platform may remediate (see overlays/prod/actuator-targets.yaml).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: iar-actuator
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    verbs: ["get", "patch", "update"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list"]

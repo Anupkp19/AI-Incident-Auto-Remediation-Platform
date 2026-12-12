@@ -1,0 +1,158 @@
+"""Alert Ingestion Gateway.
+
+Receives alerts from PagerDuty / Zenduty / Datadog / CloudWatch / Alertmanager, standardizes
+them, deduplicates in Redis on hash(service + condition), persists every alert in
+PostgreSQL *before* enqueueing (zero data loss, transactional-outbox relay), and publishes
+to Kafka keyed by service.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import Header, HTTPException, Request
+from prometheus_client import Counter
+from redis.asyncio import Redis
+
+from iar_common.bus import EventBus, Topics
+from iar_common.config import get_settings
+from iar_common.db import Database, Jsonb
+from iar_common.logging import get_logger
+from iar_common.models import NormalizedAlert
+from iar_common.service import create_app
+
+from .normalizers import NORMALIZERS
+
+settings = get_settings()
+log = get_logger(__name__)
+db = Database(settings.database_url, settings.db_pool_min, settings.db_pool_max)
+redis = Redis.from_url(settings.redis_url)
+bus = EventBus(settings.kafka_bootstrap_servers, "ingestion")
+
+ALERTS_IN = Counter("iar_alerts_received_total", "Alerts received", ["source"])
+ALERTS_DEDUP = Counter("iar_alerts_deduplicated_total", "Duplicate alerts suppressed", ["source"])
+ALERTS_PUBLISHED = Counter("iar_alerts_published_total", "Alerts published to Kafka")
+
+
+async def outbox_relay() -> None:
+    """Re-publishes alerts that were persisted but not yet published (Kafka outage)."""
+    while True:
+        await asyncio.sleep(3)
+        try:
+            rows = await db.fetch("SELECT * FROM alerts WHERE status='pending_publish' AND received_at < now() - interval '3 seconds' LIMIT 100")
+            for r in rows:
+                await _publish(r["id"], _row_to_event(r))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("outbox.relay_error", error=str(exc))
+
+
+def _row_to_event(r: dict[str, Any]) -> dict[str, Any]:
+    return {"alert_id": str(r["id"]), "source": r["source"], "service": r["service"], "condition": r["condition"],
+            "fingerprint": r["fingerprint"], "severity": r["severity"], "environment": r["environment"], "title": r["title"],
+            "description": r["description"], "labels": r["labels"], "fired_at": r["fired_at"].isoformat(),
+            "duplicate": r["status"] == "deduplicated", "dedup_of": r["dedup_of"]}
+
+
+async def _publish(alert_id: str, event: dict[str, Any]) -> None:
+    await bus.publish(Topics.ALERTS, event, key=event["service"])
+    await db.execute("UPDATE alerts SET status = CASE WHEN status='pending_publish' THEN 'published' ELSE status END WHERE id=%s", alert_id)
+    ALERTS_PUBLISHED.inc()
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    await db.connect()
+    await bus.start()
+    relay = asyncio.create_task(outbox_relay())
+    yield
+    relay.cancel()
+    await bus.stop()
+    await db.close()
+    await redis.aclose()
+
+
+async def _redis_ok() -> bool:
+    return bool(await redis.ping())
+
+
+async def _kafka_ok() -> bool:
+    return bus.ready
+
+
+app = create_app("ingestion", lifespan=lifespan,
+                 readiness={"postgres": db.ping, "redis": _redis_ok, "kafka": _kafka_ok},
+                 description="Alert ingestion, standardization and deduplication")
+
+
+def _verify_signature(secret: str, body: bytes, signature: str | None) -> None:
+    if not secret:
+        return
+    expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    if not signature or not hmac.compare_digest(expected, signature.removeprefix("sha256=")):
+        raise HTTPException(401, "invalid webhook signature")
+
+
+async def ingest(alert: NormalizedAlert) -> dict[str, Any]:
+    fp = alert.fingerprint
+    ALERTS_IN.labels(alert.source).inc()
+    first = await redis.set(f"dedup:{fp}", alert.alert_id, nx=True, ex=settings.dedup_ttl_seconds)
+    dedup_of = None
+    status = "pending_publish"
+    if not first:
+        raw = await redis.get(f"dedup:{fp}")
+        dedup_of = raw.decode() if isinstance(raw, bytes) else raw
+        await redis.incr(f"dedup:{fp}:count")
+        ALERTS_DEDUP.labels(alert.source).inc()
+        status = "deduplicated"
+    # persist first (durability), then enqueue
+    await db.execute(
+        """INSERT INTO alerts (id, source, source_alert_id, service, condition, fingerprint, severity, environment,
+                               title, description, labels, raw, fired_at, status, dedup_of)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        alert.alert_id, alert.source, alert.source_alert_id, alert.service, alert.condition, fp, alert.severity.value,
+        alert.environment, alert.title, alert.description, Jsonb(alert.labels), Jsonb(alert.raw), alert.fired_at,
+        "pending_publish" if first else status, dedup_of,
+    )
+    event = alert.model_dump(mode="json", exclude={"raw"}) | {"fingerprint": fp, "duplicate": not first, "dedup_of": dedup_of}
+    try:
+        await _publish(alert.alert_id, event)
+        if not first:
+            await db.execute("UPDATE alerts SET status='deduplicated' WHERE id=%s", alert.alert_id)
+    except Exception as exc:  # noqa: BLE001 - outbox relay will retry
+        log.warning("ingest.publish_deferred", alert_id=alert.alert_id, error=str(exc))
+    log.info("alert.ingested", alert_id=alert.alert_id, service=alert.service, severity=alert.severity.value,
+             fingerprint=fp, duplicate=not first)
+    return {"alert_id": alert.alert_id, "fingerprint": fp, "service": alert.service, "severity": alert.severity.value,
+            "status": "deduplicated" if not first else "accepted", "dedup_of": dedup_of}
+
+
+@app.post("/v1/alerts/{source}", status_code=202)
+async def receive(source: str, request: Request, x_iar_signature: str | None = Header(default=None)) -> dict[str, Any]:
+    if source not in NORMALIZERS:
+        raise HTTPException(404, f"unsupported source '{source}'. Supported: {sorted(NORMALIZERS)}")
+    body = await request.body()
+    _verify_signature(settings.webhook_secret, body, x_iar_signature)
+    try:
+        payload = await request.json()
+        alerts = NORMALIZERS[source](payload)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(422, f"could not normalize {source} payload: {exc}") from exc
+    results = [await ingest(a) for a in alerts]
+    return {"received": len(results), "results": results}
+
+
+@app.get("/v1/alerts/{alert_id}")
+async def get_alert(alert_id: str) -> dict[str, Any]:
+    row = await db.fetchrow("SELECT id, source, service, condition, fingerprint, severity, title, status, dedup_of, incident_id, received_at FROM alerts WHERE id=%s", alert_id)
+    if not row:
+        raise HTTPException(404, "alert not found")
+    return row
+
+
+@app.get("/v1/sources")
+async def sources() -> dict[str, list[str]]:
+    return {"sources": sorted(NORMALIZERS)}

@@ -1,0 +1,10 @@
+{
+  "source": "generic",
+  "service": "search-service",
+  "title": "search-service p99 latency above 2s",
+  "severity": "warning",
+  "environment": "prod",
+  "labels": {
+    "team": "search"
+  }
+}

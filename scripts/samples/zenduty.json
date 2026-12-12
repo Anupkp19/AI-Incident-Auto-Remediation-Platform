@@ -1,0 +1,7 @@
+{
+  "alert_type": "critical",
+  "service": "orders-service",
+  "message": "orders-service queue backlog growing",
+  "summary": "consumer lag 120k",
+  "entity_id": "zd-123"
+}

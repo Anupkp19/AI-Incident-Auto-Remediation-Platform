@@ -1,0 +1,40 @@
+# Scripted end-to-end demo, run on demand:
+#   kubectl -n iar create job demo-run --from=cronjob/demo && kubectl -n iar logs -f job/demo-run
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: demo
+spec:
+  suspend: true
+  schedule: "0 0 1 1 *"
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        metadata:
+          labels: {app.kubernetes.io/name: demo}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: iar-service
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: demo
+              image: iar/tools:1.0.0
+              command: ["python", "/scripts/demo.py"]
+              envFrom:
+                - configMapRef: {name: iar-config}
+              env:
+                - {name: EXECUTOR_URL, value: "http://executor:8003"}
+                - {name: FORCE_COLOR, value: "1"}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+              volumeMounts: [{name: scripts, mountPath: /scripts}]
+          volumes:
+            - name: scripts
+              configMap: {name: demo-script}

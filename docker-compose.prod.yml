@@ -1,0 +1,66 @@
+# Production overrides:  docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# (or `make prod-up`). Real LLM keys come from .env; no simulated vendor errors;
+# JSON logs; resource limits; replicas for the stateless hot path; no published infra ports.
+# For real production run on Kubernetes (deploy/k8s/overlays/prod) with managed Postgres/Redis/Kafka.
+
+x-prod-env: &prod-env
+  ENVIRONMENT: prod
+  LOG_FORMAT: json
+  LLM_SIMULATE_ERRORS: ""
+  LLM_PROVIDERS: ${LLM_PROVIDERS:-openai,anthropic,google,mock}
+  APPROVAL_SECRET: ${APPROVAL_SECRET:?set APPROVAL_SECRET in .env}
+  WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+
+x-limits: &limits
+  deploy:
+    resources:
+      limits: { cpus: "1.0", memory: 512M }
+      reservations: { cpus: "0.25", memory: 256M }
+  logging:
+    driver: json-file
+    options: { max-size: "20m", max-file: "5" }
+
+services:
+  postgres:
+    ports: !reset []
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+  redis:
+    ports: !reset []
+  kafka:
+    ports: !reset []
+
+  ingestion:
+    <<: *limits
+    environment: { <<: *prod-env, WEB_CONCURRENCY: "2" }
+  orchestrator:
+    <<: *limits
+    environment: { <<: *prod-env }
+  executor:
+    <<: *limits
+    ports: !reset []
+    environment: { <<: *prod-env }
+    deploy:
+      replicas: 3
+      resources:
+        limits: { cpus: "1.0", memory: 768M }
+  critic:
+    <<: *limits
+    ports: !reset []
+    environment: { <<: *prod-env }
+    deploy:
+      replicas: 2
+      resources:
+        limits: { cpus: "1.0", memory: 768M }
+  tools:
+    <<: *limits
+    environment: { <<: *prod-env, TOOLS_BACKEND: "${TOOLS_BACKEND:-simulator}" }
+  ticketing:
+    <<: *limits
+    environment: { <<: *prod-env }
+  iar-chat:
+    <<: *limits
+    environment: { <<: *prod-env }
+  actuator:
+    <<: *limits
+    environment: { <<: *prod-env }

@@ -1,0 +1,80 @@
+# Production overlay: managed PostgreSQL (pgvector) / Redis / Kafka endpoints, secrets from
+# the External Secrets Operator, a dedicated P1 executor pool, KEDA lag-based autoscaling,
+# real Kubernetes actuator backend, TLS ingress. Replace registry.example.com and hosts.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: iar
+resources:
+  - ../../base
+  - executor-p1.yaml
+  - keda.yaml
+  - external-secret.yaml
+  - actuator-targets.yaml
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: iar
+    includeSelectors: false
+    includeTemplates: true
+images:
+  - name: iar/ingestion
+    newName: registry.example.com/iar/ingestion
+    newTag: "1.0.0"
+  - name: iar/orchestrator
+    newName: registry.example.com/iar/orchestrator
+    newTag: "1.0.0"
+  - name: iar/executor
+    newName: registry.example.com/iar/executor
+    newTag: "1.0.0"
+  - name: iar/critic
+    newName: registry.example.com/iar/critic
+    newTag: "1.0.0"
+  - name: iar/tools
+    newName: registry.example.com/iar/tools
+    newTag: "1.0.0"
+  - name: iar/ticketing
+    newName: registry.example.com/iar/ticketing
+    newTag: "1.0.0"
+  - name: iar/iar-chat
+    newName: registry.example.com/iar/iar-chat
+    newTag: "1.0.0"
+  - name: iar/actuator
+    newName: registry.example.com/iar/actuator
+    newTag: "1.0.0"
+configMapGenerator:
+  - name: iar-config
+    behavior: merge
+    literals:
+      - ENVIRONMENT=prod
+      - REDIS_URL=rediss://iar-redis.example.internal:6380/0
+      - KAFKA_BOOTSTRAP_SERVERS=kafka.iar-infra.svc:9092
+      - EXECUTOR_TOPICS=incidents.p2,incidents.p3
+      - ACTUATOR_BACKEND=kubernetes
+      - TOOLS_BACKEND=live
+      - PROMETHEUS_URL=http://prometheus-server.monitoring.svc
+      - LOKI_URL=http://loki-gateway.monitoring.svc
+      - DB_POOL_MAX=20
+patches:
+  - target: {kind: Ingress, name: iar}
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: iar.example.com
+      - op: replace
+        path: /spec/rules/1/host
+        value: chat.iar.example.com
+      - op: add
+        path: /spec/tls
+        value: [{hosts: [iar.example.com, chat.iar.example.com], secretName: iar-tls}]
+      - op: add
+        path: /metadata/annotations/cert-manager.io~1cluster-issuer
+        value: letsencrypt
+  - target: {kind: Deployment, name: executor}
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 500m, memory: 384Mi}, limits: {memory: 1Gi}}
+  - target: {kind: Deployment, name: actuator}
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/automountServiceAccountToken
+        value: true

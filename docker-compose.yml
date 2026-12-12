@@ -1,0 +1,228 @@
+# AI Incident Auto-Remediation Platform - local / demo stack.
+#   make demo         (build, start, run the scripted demo)
+#   make up / down    (just the stack)
+# Every value can be overridden from .env (see .env.example).
+
+name: iar
+
+x-service-env: &service-env
+  ENVIRONMENT: ${ENVIRONMENT:-demo}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  LOG_FORMAT: ${LOG_FORMAT:-console}
+  DATABASE_URL: postgresql://${POSTGRES_USER:-iar}:${POSTGRES_PASSWORD:-iar}@postgres:5432/${POSTGRES_DB:-iar}
+  REDIS_URL: redis://redis:6379/0
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  INGESTION_URL: http://ingestion:8001
+  ORCHESTRATOR_URL: http://orchestrator:8002
+  TOOLS_URL: http://tools:8005
+  TICKETING_URL: http://ticketing:8006
+  IAR_CHAT_URL: http://iar-chat:8007
+  ACTUATOR_URL: http://actuator:8008
+  # LLM chain: tried in order; a 403 (or other vendor failure) switches to the next provider.
+  LLM_PROVIDERS: ${LLM_PROVIDERS:-openai,anthropic,google,mock}
+  LLM_SIMULATE_ERRORS: ${LLM_SIMULATE_ERRORS:-openai:403,anthropic:403}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-5-5}
+  GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+  GOOGLE_MODEL: ${GOOGLE_MODEL:-gemini-2.0-flash}
+  OPENAI_COMPATIBLE_BASE_URL: ${OPENAI_COMPATIBLE_BASE_URL:-}
+  OPENAI_COMPATIBLE_API_KEY: ${OPENAI_COMPATIBLE_API_KEY:-}
+  OPENAI_COMPATIBLE_MODEL: ${OPENAI_COMPATIBLE_MODEL:-llama-3.3-70b-versatile}
+  EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-hash}
+  CONFIDENCE_THRESHOLD: ${CONFIDENCE_THRESHOLD:-0.8}
+  CRITIC_MAX_ITERATIONS: ${CRITIC_MAX_ITERATIONS:-3}
+  APPROVAL_SECRET: ${APPROVAL_SECRET:-demo-approval-secret-change-me}
+  AUTO_REMEDIATE_LOW_RISK: ${AUTO_REMEDIATE_LOW_RISK:-false}
+  ACTUATOR_BACKEND: simulator
+  TOOLS_BACKEND: ${TOOLS_BACKEND:-simulator}
+  SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+  WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+
+x-service: &service
+  image: ${IAR_REGISTRY:-iar}/placeholder:${IAR_VERSION:-1.0.0}
+  restart: unless-stopped
+  depends_on: &service-deps
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+    kafka-init: { condition: service_completed_successfully }
+    db-migrate: { condition: service_completed_successfully }
+  networks: [iar]
+
+services:
+  # ------------------------------------------------------------------ infrastructure
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-iar}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-iar}
+      POSTGRES_DB: ${POSTGRES_DB:-iar}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    ports: ["${POSTGRES_PORT:-5432}:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    networks: [iar]
+
+  # one-shot schema migration (same module the Kubernetes Job runs)
+  db-migrate:
+    image: ${IAR_REGISTRY:-iar}/orchestrator:${IAR_VERSION:-1.0.0}
+    depends_on: { postgres: { condition: service_healthy } }
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-iar}:${POSTGRES_PASSWORD:-iar}@postgres:5432/${POSTGRES_DB:-iar}
+    command: ["python", "-m", "iar_common.migrate", "--dir", "/app/db/migrations"]
+    restart: "no"
+    networks: [iar]
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes: [redisdata:/data]
+    ports: ["${REDIS_PORT:-6379}:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    networks: [iar]
+
+  kafka:
+    image: apache/kafka:3.8.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:${KAFKA_EXTERNAL_PORT:-29092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_NUM_PARTITIONS: 6
+    volumes: [kafkadata:/var/lib/kafka/data]
+    ports: ["${KAFKA_EXTERNAL_PORT:-29092}:29092"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 40
+    networks: [iar]
+
+  kafka-init:
+    image: apache/kafka:3.8.0
+    depends_on: { kafka: { condition: service_healthy } }
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -e
+        K=/opt/kafka/bin/kafka-topics.sh
+        for t in alerts.normalized incidents.p1 incidents.p2 incidents.p3 incidents.critic; do
+          $$K --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t --partitions 6 --replication-factor 1
+          $$K --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t.dlq --partitions 1 --replication-factor 1
+        done
+        $$K --bootstrap-server kafka:9092 --list
+    restart: "no"
+    networks: [iar]
+
+  # ------------------------------------------------------------------ microservices
+  ingestion:
+    <<: *service
+    image: ${IAR_REGISTRY:-iar}/ingestion:${IAR_VERSION:-1.0.0}
+    build: { context: ., args: { SERVICE: ingestion, MODULE: ingestion }, secrets: [extra_ca] }
+    environment: { <<: *service-env, SERVICE_NAME: ingestion, PORT: "8001" }
+    ports: ["8001:8001"]
+
+  orchestrator:
+    <<: *service
+    image: ${IAR_REGISTRY:-iar}/orchestrator:${IAR_VERSION:-1.0.0}
+    build: { context: ., args: { SERVICE: orchestrator, MODULE: orchestrator }, secrets: [extra_ca] }
+    environment: { <<: *service-env, SERVICE_NAME: orchestrator, PORT: "8002" }
+    ports: ["8002:8002"]
+
+  executor:
+    <<: *service
+    image: ${IAR_REGISTRY:-iar}/executor:${IAR_VERSION:-1.0.0}
+    build: { context: ., args: { SERVICE: executor, MODULE: executor }, secrets: [extra_ca] }
+    environment: { <<: *service-env, SERVICE_NAME: executor, PORT: "8003" }
+    ports: ["8003:8003"]
+
+  critic:
+    <<: *service
+    image: ${IAR_REGISTRY:-iar}/critic:${IAR_VERSION:-1.0.0}
+    build: { context: ., args: { SERVICE: critic, MODULE: critic }, secrets: [extra_ca] }
+    environment: { <<: *service-env, SERVICE_NAME: critic, PORT: "8004" }
+    ports: ["8004:8004"]
+
+  tools:
+    <<: *service
+    image: ${IAR_REGISTRY:-iar}/tools:${IAR_VERSION:-1.0.0}
+    build: { context: ., args: { SERVICE: tools, MODULE: tools }, secrets: [extra_ca] }
+    environment: { <<: *service-env, SERVICE_NAME: tools, PORT: "8005" }
+    ports: ["8005:8005"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      db-migrate: { condition: service_completed_successfully }
+
+  ticketing:
+    <<: *service
+    image: ${IAR_REGISTRY:-iar}/ticketing:${IAR_VERSION:-1.0.0}
+    build: { context: ., args: { SERVICE: ticketing, MODULE: ticketing }, secrets: [extra_ca] }
+    environment: { <<: *service-env, SERVICE_NAME: ticketing, PORT: "8006" }
+    ports: ["8006:8006"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      db-migrate: { condition: service_completed_successfully }
+
+  iar-chat:
+    <<: *service
+    image: ${IAR_REGISTRY:-iar}/iar-chat:${IAR_VERSION:-1.0.0}
+    build: { context: ., args: { SERVICE: iar-chat, MODULE: iar_chat }, secrets: [extra_ca] }
+    environment: { <<: *service-env, SERVICE_NAME: iar-chat, PORT: "8007" }
+    ports: ["8007:8007"]
+
+  actuator:
+    <<: *service
+    image: ${IAR_REGISTRY:-iar}/actuator:${IAR_VERSION:-1.0.0}
+    build: { context: ., args: { SERVICE: actuator, MODULE: actuator }, secrets: [extra_ca] }
+    environment: { <<: *service-env, SERVICE_NAME: actuator, PORT: "8008" }
+    ports: ["8008:8008"]
+
+  # ------------------------------------------------------------------ scripted demo (profile: demo)
+  demo:
+    image: ${IAR_REGISTRY:-iar}/tools:${IAR_VERSION:-1.0.0}
+    profiles: [demo]
+    depends_on:
+      ingestion: { condition: service_healthy }
+      orchestrator: { condition: service_healthy }
+      executor: { condition: service_healthy }
+      critic: { condition: service_healthy }
+      tools: { condition: service_healthy }
+      ticketing: { condition: service_healthy }
+      iar-chat: { condition: service_healthy }
+      actuator: { condition: service_healthy }
+    environment: { <<: *service-env }
+    volumes: ["./scripts:/scripts:ro"]
+    entrypoint: ["python", "/scripts/demo.py"]
+    restart: "no"
+    networks: [iar]
+
+secrets:
+  # Optional extra CA bundle for builds behind a TLS-intercepting proxy (empty by default).
+  extra_ca:
+    file: ${EXTRA_CA_CERT:-./deploy/certs/no-extra-ca.pem}
+
+networks:
+  iar: {}
+
+volumes:
+  pgdata: {}
+  redisdata: {}
+  kafkadata: {}

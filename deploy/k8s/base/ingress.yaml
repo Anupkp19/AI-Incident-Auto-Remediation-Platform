@@ -1,0 +1,26 @@
+# Public edges only: alert webhooks + dashboard/API on one host, IAR Chat (approval gate) on another.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: iar
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 2m
+    nginx.ingress.kubernetes.io/limit-rps: "50"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: iar.local
+      http:
+        paths:
+          - path: /v1/alerts
+            pathType: Prefix
+            backend: {service: {name: ingestion, port: {name: http}}}
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: orchestrator, port: {name: http}}}
+    - host: chat.iar.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: iar-chat, port: {name: http}}}

@@ -1,0 +1,35 @@
+# Non-secret configuration shared by every service (secrets live in the iar-secrets Secret).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: iar-config
+data:
+  ENVIRONMENT: prod
+  LOG_LEVEL: INFO
+  LOG_FORMAT: json
+  REDIS_URL: redis://redis:6379/0
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  INGESTION_URL: http://ingestion:8001
+  ORCHESTRATOR_URL: http://orchestrator:8002
+  TOOLS_URL: http://tools:8005
+  TICKETING_URL: http://ticketing:8006
+  IAR_CHAT_URL: http://iar-chat:8007
+  ACTUATOR_URL: http://actuator:8008
+  LLM_PROVIDERS: openai,anthropic,google,mock
+  LLM_SIMULATE_ERRORS: ""
+  LLM_FORBIDDEN_COOLDOWN_SECONDS: "300"
+  LLM_TRANSIENT_COOLDOWN_SECONDS: "30"
+  OPENAI_MODEL: gpt-4o-mini
+  ANTHROPIC_MODEL: claude-sonnet-5-5
+  GOOGLE_MODEL: gemini-2.0-flash
+  EMBEDDING_PROVIDER: hash
+  CONFIDENCE_THRESHOLD: "0.8"
+  CRITIC_MAX_ITERATIONS: "3"
+  AGENT_MAX_LLM_CALLS: "15"
+  AGENT_CONTEXT_TOKEN_BUDGET: "6000"
+  EXECUTOR_TOPICS: incidents.p1,incidents.p2,incidents.p3
+  AUTO_REMEDIATE_LOW_RISK: "false"
+  ACTUATOR_BACKEND: simulator
+  TOOLS_BACKEND: simulator
+  DB_POOL_MAX: "10"
+  KAFKA_CONSUMER_CONCURRENCY: "4"

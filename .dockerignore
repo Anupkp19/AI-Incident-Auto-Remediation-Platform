@@ -1,0 +1,15 @@
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/*.egg-info
+.git
+.github
+.venv
+venv
+dist
+build
+deploy/k8s
+docs
+tests
+*.zip
+.env

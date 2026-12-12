@@ -1,0 +1,15 @@
+# Namespaces the actuator may remediate when ACTUATOR_BACKEND=kubernetes.
+# Add one RoleBinding per target namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: iar-actuator
+  namespace: prod
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: iar-actuator
+subjects:
+  - kind: ServiceAccount
+    name: iar-actuator
+    namespace: iar

@@ -1,0 +1,59 @@
+# Kafka consumers scale on consumer-group lag (requires KEDA, https://keda.sh).
+# P1 pool keeps warm capacity and reacts fast; the standard pool scales further but slower.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: executor-p1
+spec:
+  scaleTargetRef: {name: executor-p1}
+  minReplicaCount: 2
+  maxReplicaCount: 20
+  pollingInterval: 5
+  cooldownPeriod: 300
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: kafka.iar-infra.svc:9092
+        consumerGroup: executors
+        topic: incidents.p1
+        lagThreshold: "2"
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: executor
+spec:
+  scaleTargetRef: {name: executor}
+  minReplicaCount: 2
+  maxReplicaCount: 30
+  pollingInterval: 15
+  cooldownPeriod: 600
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: kafka.iar-infra.svc:9092
+        consumerGroup: executors
+        topic: incidents.p2
+        lagThreshold: "5"
+    - type: kafka
+      metadata:
+        bootstrapServers: kafka.iar-infra.svc:9092
+        consumerGroup: executors
+        topic: incidents.p3
+        lagThreshold: "20"
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: critic
+spec:
+  scaleTargetRef: {name: critic}
+  minReplicaCount: 1
+  maxReplicaCount: 10
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: kafka.iar-infra.svc:9092
+        consumerGroup: critics
+        topic: incidents.critic
+        lagThreshold: "3"

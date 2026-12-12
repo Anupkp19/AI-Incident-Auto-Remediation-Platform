@@ -1,0 +1,10 @@
+{
+  "alert_id": "DD-88231",
+  "title": "[Triggered] payments-service pods OOMKilled",
+  "alert_type": "error",
+  "monitor_name": "payments-service container memory",
+  "priority": "P2",
+  "date": 1797058194071,
+  "tags": "service:payments-service,env:prod,team:payments",
+  "body": "3 restarts in 10m, memory at 100% of limit"
+}

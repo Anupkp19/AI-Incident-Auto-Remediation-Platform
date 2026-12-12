@@ -1,0 +1,96 @@
+# Demo overlay: single replicas, in-cluster Postgres/Redis/Kafka, simulated vendor 403s,
+# mock LLM at the end of the chain. `make kind-demo` deploys this into a local kind cluster.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: iar
+resources:
+  - ../../base
+  - infra.yaml
+  - actuator-binding.yaml
+  - demo-cronjob.yaml
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: iar
+    includeSelectors: false
+    includeTemplates: true
+configMapGenerator:
+  - name: iar-config
+    behavior: merge
+    literals:
+      - ENVIRONMENT=demo
+      - LOG_FORMAT=console
+      - LLM_SIMULATE_ERRORS=openai:403,anthropic:403
+  - name: demo-script
+    files:
+      - demo.py=demo.py
+secretGenerator:
+  - name: iar-secrets
+    literals:
+      - POSTGRES_USER=iar
+      - POSTGRES_PASSWORD=iar-demo
+      - DATABASE_URL=postgresql://iar:iar-demo@postgres:5432/iar
+      - APPROVAL_SECRET=demo-approval-secret-change-me
+      - OPENAI_API_KEY=
+      - ANTHROPIC_API_KEY=
+      - GOOGLE_API_KEY=
+generatorOptions:
+  disableNameSuffixHash: false
+patches:
+  - target: {kind: Deployment, name: ingestion}
+    patch: |-
+      - {op: replace, path: /spec/replicas, value: 1}
+  - target: {kind: Deployment, name: orchestrator}
+    patch: |-
+      - {op: replace, path: /spec/replicas, value: 1}
+  - target: {kind: Deployment, name: executor}
+    patch: |-
+      - {op: replace, path: /spec/replicas, value: 1}
+  - target: {kind: Deployment, name: critic}
+    patch: |-
+      - {op: replace, path: /spec/replicas, value: 1}
+  - target: {kind: Deployment, name: tools}
+    patch: |-
+      - {op: replace, path: /spec/replicas, value: 1}
+  - target: {kind: Deployment, name: ticketing}
+    patch: |-
+      - {op: replace, path: /spec/replicas, value: 1}
+  - target: {kind: Deployment, name: iar-chat}
+    patch: |-
+      - {op: replace, path: /spec/replicas, value: 1}
+  - target: {kind: Deployment, name: actuator}
+    patch: |-
+      - {op: replace, path: /spec/replicas, value: 1}
+  - target: {kind: HorizontalPodAutoscaler, name: ingestion}
+    patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata: {name: ingestion}
+  - target: {kind: HorizontalPodAutoscaler, name: orchestrator}
+    patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata: {name: orchestrator}
+  - target: {kind: HorizontalPodAutoscaler, name: tools}
+    patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata: {name: tools}
+  - target: {kind: HorizontalPodAutoscaler, name: iar-chat}
+    patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata: {name: iar-chat}
+  - target: {kind: HorizontalPodAutoscaler, name: actuator}
+    patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata: {name: actuator}
+  - target: {kind: Ingress, name: iar}
+    patch: |-
+      - {op: replace, path: /spec/rules/0/host, value: iar.localtest.me}
+      - {op: replace, path: /spec/rules/1/host, value: chat.iar.localtest.me}

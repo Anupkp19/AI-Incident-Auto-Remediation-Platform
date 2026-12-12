@@ -1,0 +1,35 @@
+# Applies db/migrations (baked into every image) once per release. Services also run an
+# init container that waits for the schema, so ordering is safe with `kubectl apply`.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-migrate
+spec:
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: db-migrate
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: iar-service
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: migrate
+          image: iar/orchestrator:1.0.0
+          command: ["python", "-m", "iar_common.migrate", "--dir", "/app/db/migrations", "--timeout", "600"]
+          envFrom:
+            - configMapRef: {name: iar-config}
+            - secretRef: {name: iar-secrets}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}

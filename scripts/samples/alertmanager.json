@@ -1,0 +1,19 @@
+{
+  "alerts": [
+    {
+      "status": "firing",
+      "fingerprint": "am-7f3a",
+      "startsAt": "2026-12-12T06:49:54.071884+00:00",
+      "labels": {
+        "alertname": "HikariPoolExhausted",
+        "service": "inventory-service",
+        "severity": "critical",
+        "env": "prod"
+      },
+      "annotations": {
+        "summary": "inventory-service connection pool exhausted",
+        "description": "p99 latency 4.2s, pending connections 64"
+      }
+    }
+  ]
+}

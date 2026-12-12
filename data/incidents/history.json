@@ -1,0 +1,26 @@
+[
+  {
+    "incident_id": "00000000-0000-4000-8000-000000000101",
+    "service": "payments-service",
+    "category": "resource",
+    "summary": "payments-service pods OOMKilled, memory leak in token cache, heap exhausted",
+    "root_cause": "resource exhaustion: unbounded in-memory cache caused memory leak and OOMKilled pods",
+    "resolution": "rolling restart, memory limit raised to 2Gi, cache eviction added in v3.1.7"
+  },
+  {
+    "incident_id": "00000000-0000-4000-8000-000000000102",
+    "service": "search-service",
+    "category": "deployment",
+    "summary": "search-service 5xx error rate spike after release v4.2.0",
+    "root_cause": "deployment regression: null handling removed in query parser",
+    "resolution": "rolled back to v4.1.9, regression test added"
+  },
+  {
+    "incident_id": "00000000-0000-4000-8000-000000000103",
+    "service": "orders-service",
+    "category": "config",
+    "summary": "orders-service latency and database connection pool exhausted after feature flag enabled",
+    "root_cause": "config change: feature flag enabled an N+1 query path that saturated the connection pool",
+    "resolution": "feature flag disabled, query batched"
+  }
+]
