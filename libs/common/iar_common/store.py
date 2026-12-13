@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from .db import Database, Jsonb
+from .ids import new_id
 from .models import IncidentStatus
 
 INCIDENT_COLUMNS = (
@@ -47,9 +48,9 @@ class IncidentStore:
             if a.get("tool") == "noop":
                 continue
             row = await self.db.fetchrow(
-                """INSERT INTO proposed_actions (incident_id, tool, target, params, rationale, risk, reversible, proposed_by)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-                incident_id, a["tool"], Jsonb(a["target"]), Jsonb(a.get("params", {})), a.get("rationale", ""),
+                """INSERT INTO proposed_actions (id, incident_id, tool, target, params, rationale, risk, reversible, proposed_by)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                new_id(), incident_id, a["tool"], Jsonb(a["target"]), Jsonb(a.get("params", {})), a.get("rationale", ""),
                 a.get("risk", "medium"), a.get("reversible", True), proposed_by,
             )
             ids.append(str(row["id"]))

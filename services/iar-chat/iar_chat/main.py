@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-import uuid
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -27,7 +26,7 @@ from iar_common.http import ServiceClient
 from iar_common.llm import AllProvidersFailedError, Budget, BudgetExceededError, LLMRouter
 from iar_common.logging import get_logger
 from iar_common.memory import MemoryStore
-from iar_common.models import IncidentStatus, Postmortem, RollingSummary
+from iar_common.models import IncidentStatus, Postmortem, RollingSummary, new_id
 from iar_common.service import create_app
 from iar_common.store import IncidentStore
 
@@ -100,7 +99,7 @@ def _incident_view(inc: dict[str, Any]) -> dict[str, Any]:
 @app.post("/sessions")
 async def start_session(body: StartSession) -> dict[str, Any]:
     await _incident_or_404(body.incident_id)
-    sid = str(uuid.uuid4())
+    sid = new_id()
     await db.execute("INSERT INTO chat_sessions (id, incident_id, user_name) VALUES (%s,%s,%s)", sid, body.incident_id, body.user)
     return {"session_id": sid, "incident_id": body.incident_id}
 

@@ -34,6 +34,7 @@ alert ─▶ ingestion ─▶ Kafka ─▶ orchestrator ─▶ executor (LangGra
 3. [Architecture](#architecture)
 4. [How it maps to the system diagram](#how-it-maps-to-the-system-diagram)
 5. [Services and APIs](#services-and-apis)
+   - [Incident IDs: time-ordered UUIDs (UUIDv7)](#incident-ids-time-ordered-uuids-uuidv7)
 6. [LLM providers and the 403 fallback](#llm-providers-and-the-403-fallback)
 7. [Configuration](#configuration)
 8. [Running it](#running-it)
@@ -189,6 +190,7 @@ locks, approval tokens, LLM router, prompts).
 | Loop limits, convergence criteria, cycle detection, supervisor | `critic/graph.py` |
 | Working memory compaction, rolling summarization | `compact_context` in `executor/graph.py`, `_summarize_if_needed` in `iar_chat/main.py` |
 | Short-term / long-term / episodic memory, decision log, importance + decay | `iar_common/memory.py`, `db/migrations/001_init.sql` |
+| Unique, time-ordered incident IDs | UUIDv7 from `iar_common/ids.py`, `db/migrations/002_uuidv7_ids.sql` |
 | Budgets (steps, tool calls, LLM calls, tokens) | `iar_common/llm/budget.py` |
 | JIRA ticket and correspondence | `services/ticketing` (+ optional Jira mirror) |
 | IAR Chat for the on-call engineer | `services/iar-chat` |
@@ -231,6 +233,41 @@ Every service exposes `GET /healthz` (liveness), `GET /readyz` (dependencies),
 
 **actuator :8008**
 * `POST /actions/execute` `{"action_id": "...", "approval_token": "..."}` (called by iar-chat) · `GET /tools` · `GET /audit`
+
+### Incident IDs: time-ordered UUIDs (UUIDv7)
+
+Every incident ID (and every alert, proposed action and chat session ID) is a
+**UUID version 7** ([RFC 9562](https://www.rfc-editor.org/rfc/rfc9562)), for example
+`01a26fcb-e544-7124-b108-4111ee96ff27`:
+
+| Bits | Meaning |
+|---|---|
+| 48 | Unix time in milliseconds when the ID was made |
+| 4 | version `7` (the 13th hex digit) |
+| 12 | counter: IDs made in the same millisecond by one process still go up |
+| 2 | RFC 9562 variant |
+| 62 | random, so IDs from different pods never collide in practice |
+
+So IDs are unique, sort in creation order (as text and as Postgres `uuid`), keep new rows
+at the end of each primary-key index, and carry their own creation time:
+
+```python
+from iar_common.ids import new_id, uuid7_time
+iid = new_id()            # '01a26fcb-e544-7124-...'
+uuid7_time(iid)           # datetime(2026, 12, 13, 14, 26, 3, 204000, tzinfo=UTC)
+```
+
+```sql
+SELECT id, iar_uuid_v7_time(id) AS created FROM incidents ORDER BY id;   -- newest last
+SELECT iar_uuid_v7();                                                    -- mint one in SQL
+```
+
+The generator lives in `libs/common/iar_common/ids.py` (the standard library only adds
+`uuid.uuid7()` in Python 3.14). Migration `db/migrations/002_uuidv7_ids.sql` adds the two
+SQL helpers, makes `iar_uuid_v7()` the default for `proposed_actions.id`, and adds a
+`CHECK` that new incident IDs are version 7. The check is `NOT VALID`, so a database that
+already holds older version 4 IDs still migrates; only new rows are checked. Human-facing
+ticket keys such as `IAR-100` are separate and unchanged.
 
 ## LLM providers and the 403 fallback
 
