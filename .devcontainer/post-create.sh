@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Runs once when the codespace (or local dev container) is created.
-# Installs uv and Poetry, then builds the project's virtualenv from uv.lock.
 # Docker and Docker Compose come from the docker-in-docker feature in devcontainer.json.
+# This script installs uv and Poetry, then builds the project's virtualenv from uv.lock with Python 3.12
+# (uv uses the image's Python 3.12 if there is one, and downloads it otherwise).
 set -euo pipefail
 
 UV_VERSION="0.11.32"
 POETRY_VERSION="2.4.3"
+PYTHON_VERSION="3.12"
 export PATH="$HOME/.local/bin:$PATH"
 
 if ! command -v uv >/dev/null 2>&1 || [ "$(uv --version | cut -d' ' -f2)" != "$UV_VERSION" ]; then
@@ -19,10 +21,17 @@ if ! command -v make >/dev/null 2>&1; then
 fi
 
 echo ">> installing Poetry $POETRY_VERSION (for make poetry-check)"
-uv tool install --quiet "poetry==$POETRY_VERSION"
+uv tool install --quiet --force --python "$PYTHON_VERSION" "poetry==$POETRY_VERSION"
 
-echo ">> creating .venv from uv.lock"
-uv sync --all-packages --frozen --python "$(command -v python3)"
+echo ">> creating .venv from uv.lock (Python $PYTHON_VERSION)"
+uv sync --all-packages --frozen --python "$PYTHON_VERSION"
+
+if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+  echo ">> $(docker --version), $(docker compose version)"
+else
+  echo "!! Docker or Docker Compose is missing in this container, so 'make demo' cannot run."
+  echo "!! If the codespace opened in a recovery container, rebuild it (see the README, 'Run on GitHub Codespaces')."
+fi
 
 cat <<'MSG'
 

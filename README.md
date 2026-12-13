@@ -108,6 +108,11 @@ so that it does not use up the allowance; it also stops by itself after a period
 
 The same config works locally with VS Code's **Dev Containers: Reopen in Container**.
 
+If a codespace opens in a **recovery container** (the terminal says `docker: command not found`), the
+dev container failed to build. Delete that codespace and create a new one from the latest `main`, or
+pull the latest code in it and run **Codespaces: Full Rebuild Container** from the Command Palette.
+The build log is in `/workspaces/.codespaces/.persistedshare/creation.log`.
+
 ## What the demo shows
 
 The script fires four realistic production alerts, each from a different vendor format,
@@ -522,6 +527,7 @@ Makefile                  demo, build, production build, k8s, tests
 | `make demo` times out waiting for health | `make logs S=<service>`; Kafka can take ~30 s on first start. Give Docker at least 4 GB RAM. |
 | Port already in use | Set `POSTGRES_PORT`, `REDIS_PORT`, `KAFKA_EXTERNAL_PORT` in `.env`, or stop the other process. |
 | TLS errors while uv downloads packages during the build | Build behind a proxy: `make build EXTRA_CA_CERT=/path/ca.pem` (passed to uv as `SSL_CERT_FILE`). |
+| Codespace opens in a recovery container, `docker: command not found` | The dev container build failed; see [Run on GitHub Codespaces](#run-on-github-codespaces) to rebuild it. |
 | `uv sync --frozen` says the lock is out of date | Run `make lock` after editing a `pyproject.toml` and commit `uv.lock`. |
 | Every incident shows `LLM path: mock` | Expected in the demo. Add keys and set `LLM_SIMULATE_ERRORS=` to use real models. |
 | Real provider still skipped | Check `GET :8003/llm/status`; a 403 keeps its circuit open for 300 s (Redis key `llm:circuit:<provider>`). |
