@@ -2,7 +2,29 @@
 name = "ai-incident-auto-remediation-platform"
 version = "1.0.0"
 description = "Multi-agent incident triage and auto-remediation platform (FastAPI microservices, LangGraph, LangChain, Kafka, Redis, PostgreSQL + pgvector)."
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.14"
+
+# Development tools. `uv sync --all-packages` installs these plus every workspace package.
+[dependency-groups]
+dev = [
+  "pytest>=8",
+  "pytest-asyncio>=0.23",
+  "ruff>=0.6",
+  "pyyaml>=6",
+]
+
+# uv manages one virtualenv and one lock file (uv.lock) for the whole repository.
+# Every member is a Poetry project (poetry-core build backend), so `uv build` and
+# `poetry build` produce a wheel for each of them.
+[tool.uv]
+package = false
+required-version = ">=0.8"
+
+[tool.uv.workspace]
+members = ["libs/common", "services/*"]
+
+[tool.uv.sources]
+iar-common = { workspace = true }
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

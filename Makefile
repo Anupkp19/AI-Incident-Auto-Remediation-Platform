@@ -11,8 +11,8 @@ SERVICES       := ingestion orchestrator executor critic tools ticketing iar-cha
 COMPOSE        ?= docker compose
 DEMO_COMPOSE   := $(COMPOSE) -f docker-compose.yml
 PROD_COMPOSE   := $(COMPOSE) -f docker-compose.yml -f docker-compose.prod.yml
-PYTHON         ?= python3
-VENV           ?= .venv
+UV             ?= uv
+POETRY         ?= poetry
 KUSTOMIZE      ?= kubectl kustomize
 K8S_OVERLAY    ?= demo
 KIND_CLUSTER   ?= iar
@@ -35,13 +35,13 @@ demo-run: ## Re-run only the scripted demo against a running stack
 	$(DEMO_COMPOSE) --profile demo run --rm demo
 
 .PHONY: demo-local
-demo-local: ## Run the demo script from the host (needs httpx) against localhost ports
-	$(PYTHON) scripts/demo.py
+demo-local: ## Run the demo script from the host against localhost ports
+	$(UV) run --frozen python scripts/demo.py
 
 .PHONY: fire-alert
 fire-alert: ## Send one sample alert: make fire-alert SOURCE=datadog
 	curl -fsS -X POST -H 'content-type: application/json' --data @$(or $(FILE),scripts/samples/$(or $(SOURCE),pagerduty).json) \
-	  http://localhost:8001/v1/alerts/$(or $(SOURCE),pagerduty) | $(PYTHON) -m json.tool
+	  http://localhost:8001/v1/alerts/$(or $(SOURCE),pagerduty) | python3 -m json.tool
 
 ##@ Local stack (Docker Compose)
 
@@ -108,21 +108,35 @@ prod-down: ## Stop the production compose profile
 
 ##@ Quality
 
-$(VENV)/bin/activate:
-	$(PYTHON) -m venv $(VENV)
-	$(VENV)/bin/pip install -q -c constraints.txt -e 'libs/common[llm]' -r requirements-dev.txt
-
 .PHONY: dev
-dev: $(VENV)/bin/activate ## Create a local virtualenv with the shared library and test tools
+dev: ## Create .venv with every workspace package (editable) and the dev tools, from uv.lock
+	$(UV) sync --all-packages --frozen
+
+.PHONY: lock
+lock: ## Re-resolve dependencies and update uv.lock (after editing a pyproject.toml)
+	$(UV) lock
+
+.PHONY: lock-check
+lock-check: ## Fail if uv.lock is out of date with the pyproject files
+	$(UV) lock --check
+
+.PHONY: wheels
+wheels: ## Build a wheel for iar-common and every service (poetry-core backend) into dist/
+	$(UV) build --all-packages --wheel -o dist
+
+.PHONY: poetry-check
+poetry-check: ## Validate every package's pyproject.toml with Poetry
+	@for d in libs/common $(addprefix services/,$(SERVICES)); do \
+	  printf '%-24s' "$$d"; $(POETRY) check --directory $$d || exit 1; done
 
 .PHONY: test
-test: $(VENV)/bin/activate ## Run unit + LangGraph tests (no infrastructure needed)
-	$(VENV)/bin/pytest -q
+test: ## Run unit + LangGraph tests (no infrastructure needed)
+	$(UV) run --frozen pytest -q
 
 .PHONY: lint
-lint: $(VENV)/bin/activate ## Ruff lint + byte-compile every service
-	$(VENV)/bin/ruff check libs services scripts tests
-	$(VENV)/bin/python -m compileall -q libs services scripts
+lint: ## Ruff lint + byte-compile every service
+	$(UV) run --frozen ruff check libs services scripts tests
+	$(UV) run --frozen python -m compileall -q libs services scripts
 
 ##@ Kubernetes
 

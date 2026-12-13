@@ -13,3 +13,5 @@ docs
 tests
 *.zip
 .env
+.ruff_cache
+.mypy_cache

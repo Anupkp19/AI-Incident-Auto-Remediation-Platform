@@ -1,0 +1,23 @@
+[project]
+name = "iar-actuator"
+version = "1.0.0"
+description = "The only service that changes infrastructure: approval tokens, locks, audit, verification."
+requires-python = ">=3.11,<3.14"
+dependencies = [
+  "iar-common",
+  "kubernetes>=31.0",  # only used when ACTUATOR_BACKEND=kubernetes
+]
+
+[tool.poetry]
+packages = [{ include = "actuator" }]
+
+# Poetry resolves the shared library from the repository; uv from the workspace.
+[tool.poetry.dependencies]
+iar-common = { path = "../../libs/common", develop = true }
+
+[tool.uv.sources]
+iar-common = { workspace = true }
+
+[build-system]
+requires = ["poetry-core>=2.0,<3.0"]
+build-backend = "poetry.core.masonry.api"

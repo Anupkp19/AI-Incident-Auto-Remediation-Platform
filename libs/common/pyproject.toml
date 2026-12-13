@@ -1,12 +1,8 @@
-[build-system]
-requires = ["setuptools>=69", "wheel"]
-build-backend = "setuptools.build_meta"
-
 [project]
 name = "iar-common"
 version = "1.0.0"
 description = "Shared library for the AI Incident Auto-Remediation Platform (config, models, messaging, memory, LLM routing with provider fallback)."
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.14"
 dependencies = [
   "fastapi>=0.115",
   "uvicorn[standard]>=0.30",
@@ -23,11 +19,16 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# LangChain provider SDKs used by the LLM router (iar_common/llm)
 llm = [
   "langchain-openai>=0.2",
   "langchain-anthropic>=0.2",
   "langchain-google-genai>=2.0",
 ]
 
-[tool.setuptools.packages.find]
-include = ["iar_common*"]
+[tool.poetry]
+packages = [{ include = "iar_common" }]
+
+[build-system]
+requires = ["poetry-core>=2.0,<3.0"]
+build-backend = "poetry.core.masonry.api"

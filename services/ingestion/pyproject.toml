@@ -1,0 +1,22 @@
+[project]
+name = "iar-ingestion"
+version = "1.0.0"
+description = "Alert ingestion: vendor webhooks, normalization, dedup and the Kafka outbox."
+requires-python = ">=3.11,<3.14"
+dependencies = [
+  "iar-common",
+]
+
+[tool.poetry]
+packages = [{ include = "ingestion" }]
+
+# Poetry resolves the shared library from the repository; uv from the workspace.
+[tool.poetry.dependencies]
+iar-common = { path = "../../libs/common", develop = true }
+
+[tool.uv.sources]
+iar-common = { workspace = true }
+
+[build-system]
+requires = ["poetry-core>=2.0,<3.0"]
+build-backend = "poetry.core.masonry.api"

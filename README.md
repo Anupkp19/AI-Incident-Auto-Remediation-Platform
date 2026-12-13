@@ -40,6 +40,7 @@ alert ─▶ ingestion ─▶ Kafka ─▶ orchestrator ─▶ executor (LangGra
    - [Docker Compose (production profile)](#docker-compose-production-profile)
    - [Kubernetes](#kubernetes)
    - [Local development and tests](#local-development-and-tests)
+   - [Python packaging: uv and Poetry](#python-packaging-uv-and-poetry)
 9. [Makefile reference](#makefile-reference)
 10. [Sending your own alerts](#sending-your-own-alerts)
 11. [Connecting real systems](#connecting-real-systems)
@@ -53,6 +54,8 @@ alert ─▶ ingestion ─▶ Kafka ─▶ orchestrator ─▶ executor (LangGra
 ## Quick start
 
 Requirements: Docker 24+ with the Compose plugin (v2.20+), GNU make, ~4 GB free RAM.
+For local development and tests you also need [uv](https://docs.astral.sh/uv/) 0.8 or newer
+(Poetry 2 is optional, only for `make poetry-check`). Nothing in this repository uses pip.
 
 ```bash
 git clone https://github.com/Anupkp19/AI-Incident-Auto-Remediation-Platform.git
@@ -337,7 +340,7 @@ KEDA and the External Secrets Operator, and add a RoleBinding in
 ### Local development and tests
 
 ```bash
-make dev     # .venv with libs/common[llm] + pytest + ruff
+make dev     # uv sync: .venv with every workspace package + pytest + ruff, from uv.lock
 make test    # 33 tests: normalizers, dedup fingerprint, 403 fallback with a real
              # ChatOpenAI client, LangGraph triage/critic/chat flows, approval tokens,
              # manifest checks. No Docker needed.
@@ -348,11 +351,45 @@ Run one service against the Compose infrastructure:
 
 ```bash
 make up && docker compose stop executor
-source .venv/bin/activate
-PYTHONPATH=services/executor KAFKA_BOOTSTRAP_SERVERS=localhost:29092 TOOLS_URL=http://localhost:8005 \
+KAFKA_BOOTSTRAP_SERVERS=localhost:29092 TOOLS_URL=http://localhost:8005 \
   TICKETING_URL=http://localhost:8006 LLM_SIMULATE_ERRORS=openai:403,anthropic:403 \
-  uvicorn executor.main:app --port 8003 --reload
+  uv run --package iar-executor uvicorn executor.main:app --port 8003 --reload
 ```
+
+### Python packaging: uv and Poetry
+
+The repository is a **uv workspace** of nine **Poetry projects**:
+
+| Package | Folder | Python module |
+|---|---|---|
+| `iar-common` (extra `llm` adds the LangChain provider SDKs) | `libs/common` | `iar_common` |
+| `iar-ingestion`, `iar-orchestrator`, `iar-executor`, `iar-critic`, `iar-tools`, `iar-ticketing`, `iar-actuator` | `services/<name>` | `<name>` |
+| `iar-chat` | `services/iar-chat` | `iar_chat` |
+
+* Every package has its own `pyproject.toml` with its dependencies in the standard `[project]`
+  table and **poetry-core** as the build backend, so a wheel can be built from any of them with
+  `uv build` or `poetry build`.
+* **uv** is the package manager: the root `pyproject.toml` declares the workspace and the dev tools,
+  and one `uv.lock` pins every third-party version for all services. Services depend on
+  `iar-common`, which uv resolves from the workspace and Poetry from its path.
+* The Docker build installs uv from Astral's official image and runs `uv sync --frozen --no-dev
+  --package iar-<service> --no-editable`. uv builds the wheels for `iar-common` and the service and
+  installs them into `/opt/venv` with the locked versions. The runtime image gets only that
+  virtualenv plus `data/` and `db/`, without the source tree.
+
+Everyday commands:
+
+```bash
+make dev            # uv sync --all-packages --frozen
+make lock           # after you add or change a dependency in any pyproject.toml
+make lock-check     # CI: fails if uv.lock is stale
+make wheels         # dist/*.whl for all nine packages (poetry-core)
+make poetry-check   # poetry check on every package
+uv add --package iar-tools rapidfuzz   # add a dependency to one service and relock
+```
+
+The Dockerfile pulls uv from `astral/uv:<version>` on Docker Hub. To use GitHub's registry
+instead, pass `--build-arg UV_IMAGE=ghcr.io/astral-sh/uv:0.11.32`.
 
 ## Makefile reference
 
@@ -365,7 +402,9 @@ PYTHONPATH=services/executor KAFKA_BOOTSTRAP_SERVERS=localhost:29092 TOOLS_URL=h
 | `make build-prod [PUSH=1] [PLATFORMS=…]` | Multi-arch production build with SBOM and provenance |
 | `make push` | Push the local images |
 | `make prod-up`, `prod-down` | Production Compose profile |
-| `make dev`, `test`, `lint` | Python tooling |
+| `make dev`, `test`, `lint` | uv environment, tests, lint |
+| `make lock`, `lock-check` | Update or verify `uv.lock` |
+| `make wheels`, `poetry-check` | Build every package's wheel (poetry-core), validate the Poetry metadata |
 | `make k8s-render`, `k8s-validate`, `k8s-deploy`, `k8s-delete` | Kustomize |
 | `make kind-demo`, `kind-delete` | Local Kubernetes demo |
 | `make fire-alert SOURCE=datadog` | Send a sample alert from `scripts/samples/` |
@@ -431,6 +470,8 @@ the simulator until you wire your own systems into `services/tools/tools/live.py
 ```
 libs/common/iar_common/   shared library (config, models, bus, db, memory, LLM router, prompts, migrations)
 services/<name>/<module>/ one folder per microservice (FastAPI app in main.py, LangGraph in graph.py)
+services/<name>/pyproject.toml  each service is a Poetry project (poetry-core wheel)
+pyproject.toml, uv.lock   uv workspace root, dev tools, one lock for every package
 db/migrations/            SQL schema (applied by `python -m iar_common.migrate`)
 data/runbooks/            runbooks indexed for RAG
 data/incidents/           seed incident history for similar-incident search
@@ -450,7 +491,8 @@ Makefile                  demo, build, production build, k8s, tests
 |---|---|
 | `make demo` times out waiting for health | `make logs S=<service>`; Kafka can take ~30 s on first start. Give Docker at least 4 GB RAM. |
 | Port already in use | Set `POSTGRES_PORT`, `REDIS_PORT`, `KAFKA_EXTERNAL_PORT` in `.env`, or stop the other process. |
-| `pip` TLS errors during build | Build behind a proxy: `make build EXTRA_CA_CERT=/path/ca.pem`. |
+| TLS errors while uv downloads packages during the build | Build behind a proxy: `make build EXTRA_CA_CERT=/path/ca.pem` (passed to uv as `SSL_CERT_FILE`). |
+| `uv sync --frozen` says the lock is out of date | Run `make lock` after editing a `pyproject.toml` and commit `uv.lock`. |
 | Every incident shows `LLM path: mock` | Expected in the demo. Add keys and set `LLM_SIMULATE_ERRORS=` to use real models. |
 | Real provider still skipped | Check `GET :8003/llm/status`; a 403 keeps its circuit open for 300 s (Redis key `llm:circuit:<provider>`). |
 | Demo re-run reuses old incidents | `make demo-run` resets the simulator and the dedup/correlation windows first (demo environment only). |
