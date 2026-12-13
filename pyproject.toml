@@ -3,6 +3,19 @@ name = "ai-incident-auto-remediation-platform"
 version = "1.0.0"
 description = "Multi-agent incident triage and auto-remediation platform (FastAPI microservices, LangGraph, LangChain, Kafka, Redis, PostgreSQL + pgvector)."
 requires-python = ">=3.11,<3.14"
+# The root is not a package itself; depending on every workspace member means a plain `uv sync` or
+# `uv run` installs the whole platform (editable) into .venv.
+dependencies = [
+  "iar-common[llm]",
+  "iar-ingestion",
+  "iar-orchestrator",
+  "iar-executor",
+  "iar-critic",
+  "iar-tools",
+  "iar-ticketing",
+  "iar-chat",
+  "iar-actuator",
+]
 
 # Development tools. `uv sync --all-packages` installs these plus every workspace package.
 [dependency-groups]
@@ -25,6 +38,14 @@ members = ["libs/common", "services/*"]
 
 [tool.uv.sources]
 iar-common = { workspace = true }
+iar-ingestion = { workspace = true }
+iar-orchestrator = { workspace = true }
+iar-executor = { workspace = true }
+iar-critic = { workspace = true }
+iar-tools = { workspace = true }
+iar-ticketing = { workspace = true }
+iar-chat = { workspace = true }
+iar-actuator = { workspace = true }
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

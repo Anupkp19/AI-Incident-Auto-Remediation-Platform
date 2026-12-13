@@ -56,7 +56,8 @@ alert ─▶ ingestion ─▶ Kafka ─▶ orchestrator ─▶ executor (LangGra
 
 Requirements: Docker 24+ with the Compose plugin (v2.20+), GNU make, ~4 GB free RAM.
 For local development and tests you also need [uv](https://docs.astral.sh/uv/) 0.8 or newer
-(Poetry 2 is optional, only for `make poetry-check`). Nothing in this repository uses pip.
+(Poetry 2 is optional: `make poetry-check` uses it if it is installed and otherwise runs it through uv).
+Nothing in this repository uses pip.
 
 ```bash
 git clone https://github.com/Anupkp19/AI-Incident-Auto-Remediation-Platform.git
@@ -90,7 +91,8 @@ Docker with Compose (docker-in-docker), uv and Poetry.
 1. On the repository page choose **Code → Codespaces → New codespace**, or use the badge above.
    The config asks for at least **4 cores and 8 GB of memory**, because the demo runs Kafka,
    Postgres, Redis and eight services at once; smaller machines are not offered.
-2. Wait for the setup script to finish (it installs uv and Poetry and creates `.venv` from `uv.lock`).
+2. Wait for the setup to finish. The image already has uv, and the setup script installs Poetry and
+   creates `.venv` from `uv.lock`. It ends with a "Ready" message in the creation log.
 3. In the terminal run:
 
    ```bash

@@ -12,7 +12,7 @@ COMPOSE        ?= docker compose
 DEMO_COMPOSE   := $(COMPOSE) -f docker-compose.yml
 PROD_COMPOSE   := $(COMPOSE) -f docker-compose.yml -f docker-compose.prod.yml
 UV             ?= uv
-POETRY         ?= poetry
+POETRY         ?= $(shell command -v poetry 2>/dev/null || echo "$(UV) tool run --from poetry==2.4.3 poetry")
 KUSTOMIZE      ?= kubectl kustomize
 K8S_OVERLAY    ?= demo
 KIND_CLUSTER   ?= iar

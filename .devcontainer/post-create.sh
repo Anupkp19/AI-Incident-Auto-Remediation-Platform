@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs once when the codespace (or local dev container) is created.
 # Docker and Docker Compose come from the docker-in-docker feature in devcontainer.json.
-# This script installs uv and Poetry, then builds the project's virtualenv from uv.lock with Python 3.12
+# This script installs Poetry (and uv if it is missing), then builds the project's virtualenv from uv.lock with Python 3.12
 # (uv uses the image's Python 3.12 if there is one, and downloads it otherwise).
 set -euo pipefail
 
@@ -10,10 +10,12 @@ POETRY_VERSION="2.4.3"
 PYTHON_VERSION="3.12"
 export PATH="$HOME/.local/bin:$PATH"
 
-if ! command -v uv >/dev/null 2>&1 || [ "$(uv --version | cut -d' ' -f2)" != "$UV_VERSION" ]; then
+# uv is part of the dev container image (.devcontainer/Dockerfile); install it only if it is missing.
+if ! command -v uv >/dev/null 2>&1; then
   echo ">> installing uv $UV_VERSION"
   curl -LsSf "https://astral.sh/uv/$UV_VERSION/install.sh" | sh
 fi
+echo ">> $(uv --version)"
 
 if ! command -v make >/dev/null 2>&1; then
   echo ">> installing make"

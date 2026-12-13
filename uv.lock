@@ -24,6 +24,17 @@ members = [
 name = "ai-incident-auto-remediation-platform"
 version = "1.0.0"
 source = { virtual = "." }
+dependencies = [
+    { name = "iar-actuator" },
+    { name = "iar-chat" },
+    { name = "iar-common", extra = ["llm"] },
+    { name = "iar-critic" },
+    { name = "iar-executor" },
+    { name = "iar-ingestion" },
+    { name = "iar-orchestrator" },
+    { name = "iar-ticketing" },
+    { name = "iar-tools" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -34,6 +45,17 @@ dev = [
 ]
 
 [package.metadata]
+requires-dist = [
+    { name = "iar-actuator", editable = "services/actuator" },
+    { name = "iar-chat", editable = "services/iar-chat" },
+    { name = "iar-common", extras = ["llm"], editable = "libs/common" },
+    { name = "iar-critic", editable = "services/critic" },
+    { name = "iar-executor", editable = "services/executor" },
+    { name = "iar-ingestion", editable = "services/ingestion" },
+    { name = "iar-orchestrator", editable = "services/orchestrator" },
+    { name = "iar-ticketing", editable = "services/ticketing" },
+    { name = "iar-tools", editable = "services/tools" },
+]
 
 [package.metadata.requires-dev]
 dev = [
