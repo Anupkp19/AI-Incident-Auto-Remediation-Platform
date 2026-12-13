@@ -29,6 +29,7 @@ alert ─▶ ingestion ─▶ Kafka ─▶ orchestrator ─▶ executor (LangGra
 ## Contents
 
 1. [Quick start](#quick-start)
+   - [Run on GitHub Codespaces](#run-on-github-codespaces)
 2. [What the demo shows](#what-the-demo-shows)
 3. [Architecture](#architecture)
 4. [How it maps to the system diagram](#how-it-maps-to-the-system-diagram)
@@ -78,6 +79,34 @@ Then open:
 
 Re-run only the scripted demo with `make demo-run`. Stop with `make down`, wipe
 everything with `make clean`.
+
+### Run on GitHub Codespaces
+
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Anupkp19/AI-Incident-Auto-Remediation-Platform)
+
+No local setup needed: the repository has a dev container (`.devcontainer/`) with Python 3.12,
+Docker with Compose (docker-in-docker), uv and Poetry.
+
+1. On the repository page choose **Code → Codespaces → New codespace**, or use the badge above.
+   The config asks for at least **4 cores and 8 GB of memory**, because the demo runs Kafka,
+   Postgres, Redis and eight services at once; smaller machines are not offered.
+2. Wait for the setup script to finish (it installs uv and Poetry and creates `.venv` from `uv.lock`).
+3. In the terminal run:
+
+   ```bash
+   make demo
+   ```
+
+   The first build takes a few minutes. When the stack is up, the dashboard opens from port
+   **8002**. All service ports (8001–8008) are listed with names in the **Ports** tab, so you can open
+   any service's `/docs` page from there.
+4. `make test` runs the test suite without Docker. `make down` stops the stack.
+
+Free GitHub accounts get a monthly allowance of Codespaces core-hours, and a 4-core machine uses
+it four times as fast as one with 1 core. Stop the codespace when you are done (**Codespaces → Stop**)
+so that it does not use up the allowance; it also stops by itself after a period of inactivity.
+
+The same config works locally with VS Code's **Dev Containers: Reopen in Container**.
 
 ## What the demo shows
 
@@ -480,6 +509,7 @@ deploy/kind/              kind cluster config
 scripts/demo.py           end-to-end demo;  scripts/samples/  vendor payloads
 tests/                    pytest suite
 docs/architecture.md      detailed architecture
+.devcontainer/            GitHub Codespaces / dev container (Docker, uv, Poetry, forwarded ports)
 Dockerfile                one multi-stage Dockerfile for all services (ARG SERVICE / MODULE)
 docker-compose.yml        demo stack;  docker-compose.prod.yml  production overrides
 Makefile                  demo, build, production build, k8s, tests
