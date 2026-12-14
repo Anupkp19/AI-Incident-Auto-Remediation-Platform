@@ -34,6 +34,7 @@ alert ─▶ ingestion ─▶ Kafka ─▶ orchestrator ─▶ executor (LangGra
 3. [Architecture](#architecture)
 4. [How it maps to the system diagram](#how-it-maps-to-the-system-diagram)
 5. [Services and APIs](#services-and-apis)
+   - [Alert dedup in Redis: one incident per alert storm](#alert-dedup-in-redis-one-incident-per-alert-storm)
    - [Incident IDs: time-ordered UUIDs (UUIDv7)](#incident-ids-time-ordered-uuids-uuidv7)
 6. [LLM providers and the 403 fallback](#llm-providers-and-the-403-fallback)
 7. [Configuration](#configuration)
@@ -127,7 +128,7 @@ plus a duplicate:
 | payments-service OOMKilled | Datadog | Unbounded cache from commit `7be21d0` | Medium confidence → **critic** asks for `query_code` → confidence rises → **restart + raise memory limit** → resolved |
 | inventory-service pool exhausted | Alertmanager | Feature flag `inventory.bulk-sync-v2` switched on 32 min earlier | **Flag reverted** → resolved |
 | auth-service intermittent 502 | CloudWatch | One pod sits on a node whose conntrack table is full; nothing the AI can see correlates | Critic runs 3 rounds, confidence stays low → **escalated to on-call** → on-call finds the node problem, proposes a **rolling restart**, approves it → verified, resolved |
-| checkout-api page again | PagerDuty | Duplicate | **Deduplicated** and correlated into the existing incident |
+| checkout-api page re-fired 5 times | PagerDuty | Alert storm from the same failure | **Deduplicated** in Redis on hash(env, service, condition): one incident, alert count 6 |
 
 For each incident it prints the root cause, evidence, recommended action, critic trace
 and the **LLM provider path**, for example:
@@ -182,7 +183,7 @@ locks, approval tokens, LLM router, prompts).
 * **Kafka** (KRaft, no ZooKeeper): `alerts.normalized`, `incidents.p1|p2|p3`,
   `incidents.critic`, each with a `.dlq` dead-letter topic. Consumers commit after
   processing (at-least-once) and park poison messages in the DLQ after 3 attempts.
-* **Redis**: dedup keys, correlation windows, distributed locks, LLM circuit breakers
+* **Redis**: alert dedup windows (one incident per alert storm), correlation windows, distributed locks, LLM circuit breakers
   (shared by all replicas), short-term agent memory.
 * **PostgreSQL 16 + pgvector**: alerts, incidents, timeline, decision log, long-term
   memory, proposed actions, audit, tickets, chat, postmortems, and the vector stores.
@@ -192,7 +193,7 @@ locks, approval tokens, LLM router, prompts).
 | Diagram / notes | Where it lives |
 |---|---|
 | Monitoring sources (PagerDuty, Datadog, CloudWatch, Zenduty …) | `services/ingestion/ingestion/normalizers.py` |
-| Alert standardization + dedup on hash(env, service, condition) | `NormalizedAlert.fingerprint`, `ingestion/main.py` |
+| Alert standardization + dedup on hash(env, service, condition) | `NormalizedAlert.fingerprint`, `iar_common/dedup.py` (sliding, capped Redis window), `ingestion/main.py` |
 | Queue / priority lanes, P1 isolated | Kafka `incidents.p1/p2/p3`, `executor-p1` Deployment in the prod overlay |
 | Orchestrator agent + specialist workers in parallel | `executor/graph.py` (`Send` fan-out) |
 | Tools per specialist, tool isolation | `SPECIALIST_TOOLS` in `executor/graph.py`, `services/tools` |
@@ -218,6 +219,7 @@ Every service exposes `GET /healthz` (liveness), `GET /readyz` (dependencies),
 **ingestion :8001**
 * `POST /v1/alerts/{source}` – source is `pagerduty`, `datadog`, `cloudwatch`, `alertmanager`, `zenduty` or `generic`. Optional header `X-IAR-Signature: sha256=<hmac>` when `WEBHOOK_SECRET` is set.
 * `GET /v1/alerts/{alert_id}`, `GET /v1/sources`
+* `GET /v1/dedup/{fingerprint}` – the open Redis dedup window: first alert, count, first and last seen, seconds until it closes
 
 **orchestrator :8002**
 * `GET /` dashboard · `GET /incidents?status=` · `GET /incidents/{id}` (with timeline, actions, decisions)
@@ -244,6 +246,48 @@ Every service exposes `GET /healthz` (liveness), `GET /readyz` (dependencies),
 
 **actuator :8008**
 * `POST /actions/execute` `{"action_id": "...", "approval_token": "..."}` (called by iar-chat) · `GET /tools` · `GET /audit`
+
+### Alert dedup in Redis: one incident per alert storm
+
+A cascading failure rarely sends one alert. The broken dependency makes the same monitor
+fire again every evaluation interval, often from several tools at once. Without dedup each
+page would open its own incident, start its own triage and page on-call again.
+
+The ingestion service deduplicates in Redis on a **fingerprint = sha256(environment +
+service + condition)** (`NormalizedAlert.fingerprint`). Vendor, title and severity are not
+part of it, and the environment is, so a staging storm never swallows a production alert.
+
+| Redis key | Holds |
+|---|---|
+| `dedup:<fingerprint>` | id of the first alert of the storm, set with `SET NX EX`, so replicas agree on one first alert |
+| `dedup:<fingerprint>:meta` | hash with `first_seen`, `last_seen`, `count` |
+
+How the window behaves:
+
+* **First alert** wins `SET NX` and opens the incident as usual.
+* **Every repeat** is still stored in Postgres and published, marked `duplicate=true` with
+  `dedup_of=<first alert>` and a running `dedup_count`. The orchestrator adds it to the open
+  incident (alert count, timeline entry, severity upgrade if higher). Nothing is dropped.
+* **The window slides:** each repeat pushes the expiry out by `DEDUP_TTL_SECONDS` (900), so
+  the storm stays one incident for as long as it keeps firing.
+* **The window is capped** at `DEDUP_MAX_WINDOW_SECONDS` (3600) after the first alert, so a
+  condition that never clears still surfaces a fresh alert from time to time.
+* **Resolving the incident closes the window:** the orchestrator deletes the fingerprints of
+  that incident's alerts, so the same failure returning after a fix opens a new incident.
+* Different services hurt by the same cascade keep their own windows and incidents; the
+  orchestrator's correlation then groups alerts per service, and triage looks across them.
+
+Redis runs with `--maxmemory-policy noeviction` (Compose and the Kubernetes demo
+infrastructure), so it never silently drops an open window. Try it on a running stack:
+
+```bash
+make alert-storm SOURCE=pagerduty COUNT=50   # 1 accepted, 49 deduplicated, then the window
+make dedup-keys                              # open windows with their count and time left
+curl localhost:8001/v1/dedup/<fingerprint>   # first alert, count, first/last seen, closes in
+```
+
+Metrics: `iar_alerts_deduplicated_total{source}` and `iar_alert_storm_size` (alerts per
+window when a repeat arrives).
 
 ### Incident IDs: time-ordered UUIDs (UUIDv7)
 
@@ -336,7 +380,9 @@ All services read the same environment variables (`libs/common/iar_common/config
 | `CRITIC_MAX_ITERATIONS` | 3 | Critic loop limit before escalation |
 | `AGENT_MAX_STEPS`, `AGENT_MAX_TOOL_CALLS`, `AGENT_MAX_LLM_CALLS`, `AGENT_CONTEXT_TOKEN_BUDGET` | 12, 12, 15, 6000 | Per-incident budgets |
 | `EXECUTOR_TOPICS` | `incidents.p1,incidents.p2,incidents.p3` | Which priority lanes an executor consumes |
-| `DEDUP_TTL_SECONDS` / `CORRELATION_WINDOW_SECONDS` | 900 / 600 | Dedup and correlation windows |
+| `DEDUP_TTL_SECONDS` | 900 | Quiet time that closes a dedup window; each repeat of the alert slides it |
+| `DEDUP_MAX_WINDOW_SECONDS` | 3600 | Longest a dedup window can stay open after the first alert |
+| `CORRELATION_WINDOW_SECONDS` | 600 | One open incident per (env, service) within this window |
 | `APPROVAL_SECRET` / `APPROVAL_TTL_SECONDS` | – / 900 | HMAC key and lifetime of approval tokens (**set a long random secret in prod**) |
 | `AUTO_REMEDIATE_LOW_RISK` | false | Let the platform approve its own low-risk reversible actions at ≥ 0.9 confidence |
 | `ACTUATOR_BACKEND` | `simulator` | `simulator` or `kubernetes` |
@@ -425,9 +471,9 @@ KEDA and the External Secrets Operator, and add a RoleBinding in
 
 ```bash
 make dev     # uv sync: .venv with every workspace package + pytest + ruff, from uv.lock
-make test    # 33 tests: normalizers, dedup fingerprint, 403 fallback with a real
-             # ChatOpenAI client, LangGraph triage/critic/chat flows, approval tokens,
-             # manifest checks. No Docker needed.
+make test    # 48 tests: normalizers, Redis dedup windows (storm, slide, cap, release),
+             # 403 fallback with a real ChatOpenAI client, LangGraph triage/critic/chat
+             # flows, UUIDv7 IDs, approval tokens, manifest checks. No Docker needed.
 make lint
 ```
 
@@ -492,6 +538,8 @@ instead, pass `--build-arg UV_IMAGE=ghcr.io/astral-sh/uv:0.11.32`.
 | `make k8s-render`, `k8s-validate`, `k8s-deploy`, `k8s-delete` | Kustomize |
 | `make kind-demo`, `kind-delete` | Local Kubernetes demo |
 | `make fire-alert SOURCE=datadog` | Send a sample alert from `scripts/samples/` |
+| `make alert-storm SOURCE=… COUNT=…` | Re-fire one alert N times and show its Redis dedup window |
+| `make dedup-keys` | List open Redis dedup windows with count and time left |
 | `make help` | List everything |
 
 ## Sending your own alerts
@@ -526,7 +574,7 @@ the simulator until you wire your own systems into `services/tools/tools/live.py
 ## Observability
 
 * Prometheus metrics on `/metrics` of every service, including
-  `iar_alerts_received_total`, `iar_alerts_deduplicated_total`, `iar_ttfa_seconds`
+  `iar_alerts_received_total`, `iar_alerts_deduplicated_total`, `iar_alert_storm_size`, `iar_ttfa_seconds`
   (time to first action per severity), `iar_sla_breaches_total`, `iar_llm_calls_total`,
   `iar_llm_fallbacks_total{provider,reason}`, `iar_llm_latency_seconds`,
   `iar_critic_runs_total`, `iar_approvals_total`, `iar_actions_total`.

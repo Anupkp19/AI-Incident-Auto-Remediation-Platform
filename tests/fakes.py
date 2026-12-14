@@ -98,3 +98,62 @@ class FakeMemory:
 
     async def decisions_for_service(self, service, since_days=30, limit=10):
         return []
+
+
+class ExpiringRedis:
+    """Strings and hashes with expiry on a manual clock (for the dedup window tests)."""
+
+    def __init__(self) -> None:
+        self.now = 1_000_000.0
+        self.kv: dict[str, Any] = {}
+        self.expires: dict[str, float] = {}
+
+    def _alive(self, key: str) -> bool:
+        if key in self.expires and self.expires[key] <= self.now:
+            self.kv.pop(key, None)
+            self.expires.pop(key, None)
+        return key in self.kv
+
+    async def set(self, key, value, ex=None, px=None, nx=False):
+        if nx and self._alive(key):
+            return None
+        self.kv[key] = value.encode() if isinstance(value, str) else value
+        self.expires.pop(key, None)
+        if ex:
+            self.expires[key] = self.now + ex
+        return True
+
+    async def get(self, key):
+        return self.kv[key] if self._alive(key) else None
+
+    async def hset(self, key, mapping):
+        h = self.kv[key] if self._alive(key) else {}
+        h.update({k: str(v).encode() for k, v in mapping.items()})
+        self.kv[key] = h
+        return len(mapping)
+
+    async def hget(self, key, field):
+        return self.kv[key].get(field) if self._alive(key) else None
+
+    async def hgetall(self, key):
+        return {k.encode(): v for k, v in self.kv[key].items()} if self._alive(key) else {}
+
+    async def hincrby(self, key, field, amount=1):
+        h = self.kv[key] if self._alive(key) else {}
+        h[field] = str(int(h.get(field, b"0")) + amount).encode()
+        self.kv[key] = h
+        return int(h[field])
+
+    async def expire(self, key, seconds):
+        if not self._alive(key):
+            return False
+        self.expires[key] = self.now + seconds
+        return True
+
+    async def ttl(self, key):
+        if not self._alive(key):
+            return -2
+        return int(self.expires[key] - self.now) if key in self.expires else -1
+
+    async def delete(self, *keys):
+        return sum(1 for k in keys if self._alive(k) and self.kv.pop(k, None) is not None)

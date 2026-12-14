@@ -26,6 +26,7 @@ from redis.asyncio import Redis
 from iar_common.bus import EventBus, Topics
 from iar_common.config import SLA_SECONDS, get_settings
 from iar_common.db import Database, Jsonb
+from iar_common.dedup import release as release_dedup
 from iar_common.http import ServiceClient
 from iar_common.logging import bind_context, clear_context, get_logger
 from iar_common.memory import MemoryStore
@@ -81,7 +82,8 @@ async def handle_alert(ev: dict[str, Any]) -> None:
                WHERE id=%s""",
             upgrade, severity.value, SLA_SECONDS[severity.value], iid)
         await db.execute("UPDATE alerts SET incident_id=%s WHERE id=%s", iid, alert_id)
-        await memory.record_event(iid, f"{reason}_alert", {"alert_id": alert_id, "title": ev["title"], "severity": severity.value})
+        await memory.record_event(iid, f"{reason}_alert", {"alert_id": alert_id, "title": ev["title"], "severity": severity.value,
+                                                           **({"dedup_count": ev["dedup_count"]} if ev.get("dedup_count") else {})})
         ALERTS_GROUPED.labels(reason).inc()
         log.info("alert.grouped", incident_id=iid, alert_id=alert_id, reason=reason)
         return
@@ -208,6 +210,10 @@ async def resolve(incident_id: str, body: ResolveIn) -> dict[str, Any]:
     await store.set_status(incident_id, IncidentStatus.RESOLVED)
     await memory.record_event(incident_id, "resolved", {"resolution": body.resolution}, actor=body.resolved_by)
     await redis.delete(corr_key(inc["environment"], inc["service"]))
+    # close the dedup windows: if the same failure comes back after the fix, it opens a new incident
+    fps = [r["fingerprint"] for r in await db.fetch("SELECT DISTINCT fingerprint FROM alerts WHERE incident_id=%s", incident_id)]
+    released = await release_dedup(redis, fps + [inc["fingerprint"]])
+    log.info("incident.dedup_released", incident_id=incident_id, keys=released)
     report = inc.get("triage_report") or {}
     # episodic -> vector memory: future triage can retrieve this incident as a similar case
     try:

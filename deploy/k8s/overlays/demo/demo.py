@@ -3,7 +3,8 @@
 
 Runs against a live stack (docker compose or kubernetes port-forwards):
 
-  1. fires four production alerts from four different vendors, plus a duplicate
+  1. fires four production alerts from four different vendors, then re-fires one of them
+     as an alert storm that Redis dedup folds into a single incident
   2. watches dedup/correlation, triage (LangGraph fan-out), the critic loop and escalation
   3. prints each incident's root cause, evidence, confidence and the LLM provider path
      (shows the switch to another provider when a vendor returns 403)
@@ -36,6 +37,7 @@ URL = {
 }
 TIMEOUT = float(os.getenv("DEMO_TIMEOUT_SECONDS", "240"))
 APPROVER = os.getenv("DEMO_APPROVER", "oncall@example.com")
+STORM_REPEATS = int(os.getenv("DEMO_STORM_REPEATS", "5"))
 
 BOLD, DIM, GREEN, YELLOW, RED, CYAN, RESET = ("\033[1m", "\033[2m", "\033[32m", "\033[33m", "\033[31m", "\033[36m", "\033[0m") \
     if sys.stdout.isatty() or os.getenv("FORCE_COLOR") else ("",) * 7
@@ -146,15 +148,22 @@ def main() -> int:
     except Exception:  # noqa: BLE001
         pass
 
-    h1("1. Fire alerts from four monitoring vendors (+1 duplicate)")
+    h1("1. Fire alerts from four monitoring vendors (+ an alert storm)")
     fired: dict[str, str] = {}
     for label, source, payload in alerts():
         res = call("POST", "ingestion", f"/v1/alerts/{source}", json=payload)["results"][0]
         fired[res["service"]] = res["alert_id"]
         print(f"  {label:52s} -> {res['status']}  severity={res['severity']}  fp={res['fingerprint'][:10]}")
+    # cascading failure: the checkout-api monitor keeps re-firing; Redis dedup on
+    # hash(env + service + condition) folds the storm into the first alert's incident
     label, source, payload = alerts()[0]
-    dup = call("POST", "ingestion", f"/v1/alerts/{source}", json=payload)["results"][0]
-    print(f"  {'duplicate of the checkout-api page':52s} -> {dup['status']} (dedup_of={str(dup['dedup_of'])[:8]})")
+    for _ in range(STORM_REPEATS):
+        dup = call("POST", "ingestion", f"/v1/alerts/{source}", json=payload)["results"][0]
+    print(f"  {f'checkout-api page re-fired x{STORM_REPEATS} (alert storm)':52s} -> {dup['status']}"
+          f" (dedup_of={str(dup['dedup_of'])[:8]}, count={dup.get('dedup_count')}, window={dup.get('dedup_window_seconds')}s)")
+    window = call("GET", "ingestion", f"/v1/dedup/{dup['fingerprint']}")
+    print(f"  {DIM}redis dedup:{dup['fingerprint'][:10]}... first={window['first_alert_id'][:8]}"
+          f" count={window['count']} closes_in={window['expires_in']}s{RESET}")
 
     h1("2. Correlate, triage (LangGraph fan-out) and critic loop")
     services = list(fired)

@@ -45,7 +45,10 @@ class Settings(BaseSettings):
     http_timeout_seconds: float = 20.0
 
     # --- ingestion / dedup / correlation ----------------------------------
+    # an alert storm on one (env, service, condition) stays one incident: each repeat slides the
+    # dedup window by DEDUP_TTL_SECONDS, up to DEDUP_MAX_WINDOW_SECONDS after the first alert
     dedup_ttl_seconds: int = 900
+    dedup_max_window_seconds: int = 3600
     correlation_window_seconds: int = 600
     webhook_secret: str = ""  # optional HMAC secret for inbound webhooks
 

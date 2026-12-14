@@ -26,7 +26,8 @@
     8005,
     8006,
     8007,
-    8008
+    8008,
+    6379
   ],
   "portsAttributes": {
     "8001": {
@@ -59,6 +60,10 @@
     },
     "8008": {
       "label": "actuator",
+      "onAutoForward": "silent"
+    },
+    "6379": {
+      "label": "Redis (alert dedup windows)",
       "onAutoForward": "silent"
     }
   },

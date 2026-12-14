@@ -23,6 +23,10 @@ data:
   ANTHROPIC_MODEL: claude-sonnet-5-5
   GOOGLE_MODEL: gemini-2.0-flash
   EMBEDDING_PROVIDER: hash
+  # alert dedup in Redis on hash(env + service + condition); sliding window, capped
+  DEDUP_TTL_SECONDS: "900"
+  DEDUP_MAX_WINDOW_SECONDS: "3600"
+  CORRELATION_WINDOW_SECONDS: "600"
   CONFIDENCE_THRESHOLD: "0.8"
   CRITIC_MAX_ITERATIONS: "3"
   AGENT_MAX_LLM_CALLS: "15"

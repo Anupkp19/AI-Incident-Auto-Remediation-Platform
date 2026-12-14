@@ -14,7 +14,7 @@ flowchart LR
   end
 
   subgraph Ingest["ingestion :8001"]
-    N[Normalize to one schema] --> D{Dedup<br/>Redis SET NX<br/>hash env+service+condition}
+    N[Normalize to one schema] --> D{Dedup<br/>Redis SET NX, sliding window<br/>hash env+service+condition}
     D --> PG1[(alerts table<br/>outbox)]
   end
 
@@ -83,7 +83,7 @@ flowchart LR
 | Step | Service | What happens | Where it is stored |
 |---|---|---|---|
 | 1 | ingestion | Vendor payload is normalized (`normalizers.py`). Recovery/OK events are dropped. Optional HMAC signature check (`WEBHOOK_SECRET`). | `alerts` (Postgres) |
-| 2 | ingestion | Dedup: `SET dedup:<fingerprint> NX EX 900` where fingerprint = sha256(env, service, condition). Duplicates are kept and published with `duplicate=true` so they count towards the incident. | Redis |
+| 2 | ingestion | Dedup (`iar_common/dedup.py`): `SET dedup:<fingerprint> NX EX 900` where fingerprint = sha256(env, service, condition); a `:meta` hash keeps first/last seen and the count. Each repeat slides the window by `DEDUP_TTL_SECONDS` (capped at `DEDUP_MAX_WINDOW_SECONDS` after the first alert), so an alert storm from a cascading failure stays one incident. Duplicates are kept and published with `duplicate=true`, `dedup_of` and `dedup_count`, so they count towards the incident. | Redis `dedup:*` |
 | 3 | ingestion | The alert row is written first, then published to Kafka (idempotent producer, `acks=all`). If Kafka is down the **outbox relay** republishes `pending_publish` rows: no alert is lost. | `alerts.status` |
 | 4 | orchestrator | Correlation: one open incident per `(env, service)` within `CORRELATION_WINDOW_SECONDS`. A related alert raises the incident severity if higher. A new incident gets a ticket and an SLA deadline (P1 90 s, P2 5 min, P3 15 min). | `incidents`, `incident_events`, Redis `corr:*` |
 | 5 | orchestrator | The incident is published to `incidents.p1` / `p2` / `p3`, so P1 work never queues behind P3 work. In production a dedicated `executor-p1` pool consumes only P1. | Kafka |
@@ -92,7 +92,7 @@ flowchart LR
 | 8 | ticketing | Triage, critic findings and **each command to run as a separate comment** are posted to the ticket (and mirrored to Jira/Slack when configured). | `tickets`, `ticket_comments` |
 | 9 | iar-chat | The on-call engineer can ask questions in IAR Chat, then approves or rejects each proposed action. Approval mints a short-lived HMAC token bound to that action. | `chat_*`, `proposed_actions` |
 | 10 | actuator | Verifies the token, takes a per-target lock, refuses duplicates, applies the change, waits, then verifies the service's golden signals. | `action_audit` |
-| 11 | orchestrator | When verification is healthy the incident is resolved, the correlation window is closed and the incident is indexed into vector memory so future triage finds it as a similar case. | `incident_memory`, `memory_entries` |
+| 11 | orchestrator | When verification is healthy the incident is resolved, the correlation window and the dedup windows of its alerts are closed (a recurrence opens a new incident) and the incident is indexed into vector memory so future triage finds it as a similar case. | `incident_memory`, `memory_entries` |
 | 12 | iar-chat | A postmortem is generated from the timeline, report and actions. | `postmortems` |
 
 The SLA watchdog pages on-call when an incident has no first action before its deadline.

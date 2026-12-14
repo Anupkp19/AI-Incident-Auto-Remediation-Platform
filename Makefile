@@ -43,6 +43,14 @@ fire-alert: ## Send one sample alert: make fire-alert SOURCE=datadog
 	curl -fsS -X POST -H 'content-type: application/json' --data @$(or $(FILE),scripts/samples/$(or $(SOURCE),pagerduty).json) \
 	  http://localhost:8001/v1/alerts/$(or $(SOURCE),pagerduty) | python3 -m json.tool
 
+.PHONY: alert-storm
+alert-storm: ## Re-fire one alert N times (cascading failure) and show its Redis dedup window: make alert-storm SOURCE=datadog COUNT=50
+	python3 scripts/alert_storm.py --source $(or $(SOURCE),pagerduty) --count $(or $(COUNT),20)
+
+.PHONY: dedup-keys
+dedup-keys: ## List the open Redis dedup windows (dedup:<hash(env+service+condition)>)
+	@$(DEMO_COMPOSE) exec -T redis sh -c 'for k in $$(redis-cli --scan --pattern "dedup:*:meta"); do echo "$$k ttl=$$(redis-cli ttl $$k)s $$(redis-cli hgetall $$k | paste -sd" ")"; done'
+
 ##@ Local stack (Docker Compose)
 
 .PHONY: up

@@ -10,6 +10,8 @@ x-prod-env: &prod-env
   LLM_PROVIDERS: ${LLM_PROVIDERS:-openai,anthropic,google,mock}
   APPROVAL_SECRET: ${APPROVAL_SECRET:?set APPROVAL_SECRET in .env}
   WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+  DEDUP_TTL_SECONDS: ${DEDUP_TTL_SECONDS:-900}
+  DEDUP_MAX_WINDOW_SECONDS: ${DEDUP_MAX_WINDOW_SECONDS:-3600}
 
 x-limits: &limits
   deploy:
