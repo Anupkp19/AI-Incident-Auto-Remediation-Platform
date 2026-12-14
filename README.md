@@ -126,7 +126,7 @@ plus a duplicate:
 | checkout-api 5xx spike | PagerDuty | Deploy v2.14.0 18 min earlier introduced `KeyError: 'currency'` | High confidence → **rollback** proposed, approved, verified, resolved |
 | payments-service OOMKilled | Datadog | Unbounded cache from commit `7be21d0` | Medium confidence → **critic** asks for `query_code` → confidence rises → **restart + raise memory limit** → resolved |
 | inventory-service pool exhausted | Alertmanager | Feature flag `inventory.bulk-sync-v2` switched on 32 min earlier | **Flag reverted** → resolved |
-| auth-service intermittent 502 | CloudWatch | Nothing correlates | Critic runs 3 rounds, confidence stays low → **escalated to on-call** |
+| auth-service intermittent 502 | CloudWatch | One pod sits on a node whose conntrack table is full; nothing the AI can see correlates | Critic runs 3 rounds, confidence stays low → **escalated to on-call** → on-call finds the node problem, proposes a **rolling restart**, approves it → verified, resolved |
 | checkout-api page again | PagerDuty | Duplicate | **Deduplicated** and correlated into the existing incident |
 
 For each incident it prints the root cause, evidence, recommended action, critic trace
@@ -144,9 +144,20 @@ IAR-100  checkout-api  [P1]  status=AWAITING_APPROVAL  alerts=2  confidence=0.95
 
 It then chats with the checkout incident in IAR Chat ("what changed in deployments
 recently?", "show me the error logs"), approves every proposed action as an on-call
-engineer, shows the actuator applying and verifying each fix, generates a postmortem and
-prints the ticket correspondence (triage, critic review, commands to run, approval,
-execution, resolution).
+engineer and shows the actuator applying and verifying each fix.
+
+The escalation is kept on purpose: when the evidence does not support a confident root
+cause, the platform pages a human instead of guessing. The demo then plays the paged
+on-call engineer for the escalated auth-service incident. They ask IAR Chat what is known
+and what was ruled out, find the cause outside the AI's tools (a node with a full
+conntrack table), and propose a rolling restart with `POST /incidents/{id}/actions`. That
+fix goes through the same gate as the AI's proposals: approval, the signed approval token
+and safety checks in the actuator, a per-target lock, and verification before the incident
+is resolved. The resolution is saved to memory, so a similar alert later can be matched to it.
+
+The run ends with **4 of 4 incidents resolved**, one of them after escalation, then a
+postmortem and the ticket correspondence (triage, critic review, escalation, commands to
+run, approval, execution, resolution).
 
 ## Architecture
 
@@ -227,7 +238,7 @@ Every service exposes `GET /healthz` (liveness), `GET /readyz` (dependencies),
 
 **iar-chat :8007**
 * `POST /sessions` `{"incident_id": "...", "user": "..."}` · `POST /sessions/{sid}/messages` `{"message": "..."}` · `GET /sessions/{sid}`
-* `GET /incidents/{id}/actions`
+* `GET /incidents/{id}/actions` · `POST /incidents/{id}/actions` – on-call proposes a fix, e.g. for an escalated incident: `{"tool": "modify_infra", "target": {"name": "auth-service"}, "params": {"operation": "rolling_restart"}, "rationale": "...", "proposed_by": "..."}`; it then waits for approval like any AI proposal
 * `POST /incidents/{id}/actions/{action_id}/approve` `{"approved_by": "..."}` · `.../reject` `{"rejected_by": "...", "reason": "..."}`
 * `POST /incidents/{id}/postmortem`
 

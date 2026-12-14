@@ -26,7 +26,7 @@ from iar_common.http import ServiceClient
 from iar_common.llm import AllProvidersFailedError, Budget, BudgetExceededError, LLMRouter
 from iar_common.logging import get_logger
 from iar_common.memory import MemoryStore
-from iar_common.models import IncidentStatus, Postmortem, RollingSummary, new_id
+from iar_common.models import IncidentStatus, Postmortem, ProposedAction, RollingSummary, new_id
 from iar_common.service import create_app
 from iar_common.store import IncidentStore
 
@@ -74,6 +74,12 @@ class Approve(BaseModel):
 class Reject(BaseModel):
     rejected_by: str
     reason: str = ""
+
+
+class HumanProposal(ProposedAction):
+    """A fix proposed by the on-call engineer, e.g. for an incident the AI escalated."""
+
+    proposed_by: str = Field(min_length=1, max_length=120)
 
 
 async def _comment(ticket_key: str | None, kind: str, body: str, author: str = "iar-chat") -> None:
@@ -160,6 +166,29 @@ async def get_session(sid: str) -> dict[str, Any]:
 @app.get("/incidents/{incident_id}/actions")
 async def list_actions(incident_id: str) -> list[dict[str, Any]]:
     return await db.fetch("SELECT * FROM proposed_actions WHERE incident_id=%s ORDER BY created_at", incident_id)
+
+
+@app.post("/incidents/{incident_id}/actions", status_code=201)
+async def propose_action(incident_id: str, body: HumanProposal) -> dict[str, Any]:
+    """On-call proposes a fix. It goes through the same gate as the AI's proposals: it waits
+    for approval, the actuator checks the signed approval token and its safety rules, applies
+    it under a per-target lock and verifies the service before the incident is resolved."""
+    inc = await _incident_or_404(incident_id)
+    if inc["status"] == IncidentStatus.RESOLVED.value:
+        raise HTTPException(409, "incident is already resolved")
+    if body.tool == "noop":
+        raise HTTPException(422, "noop is not an action")
+    action = body.model_dump(exclude={"proposed_by"})
+    action["target"] = body.target.model_dump()
+    [action_id] = await store.add_actions(incident_id, [action], proposed_by=body.proposed_by)
+    row = await db.fetchrow("SELECT * FROM proposed_actions WHERE id=%s", action_id)
+    await memory.record_event(incident_id, "action_proposed", {"action_id": action_id, "tool": body.tool, "by": "human"},
+                              actor=body.proposed_by)
+    await memory.log_decision(incident_id, "human.proposed_action", action_line(row), body.rationale, 1.0, task_id=incident_id)
+    await _comment(inc["ticket_key"], "human", f"{body.proposed_by} proposed: {action_line(row)}. {body.rationale}".strip(),
+                   author=body.proposed_by)
+    await store.set_status(incident_id, IncidentStatus.AWAITING_APPROVAL)
+    return dict(row)
 
 
 @app.post("/incidents/{incident_id}/actions/{action_id}/approve")

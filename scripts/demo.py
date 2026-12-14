@@ -8,7 +8,10 @@ Runs against a live stack (docker compose or kubernetes port-forwards):
   3. prints each incident's root cause, evidence, confidence and the LLM provider path
      (shows the switch to another provider when a vendor returns 403)
   4. talks to an incident through IAR Chat, approves the proposed fixes (human in the loop),
-     watches the actuator apply and verify them, and generates a postmortem
+     watches the actuator apply and verify them
+  5. lets the paged on-call engineer finish any incident the AI escalated: they find the
+     cause, propose a fix, approve it, and the actuator applies and verifies it
+  6. shows the outcome, a postmortem and the ticket history
 
 Only the standard library and httpx are used. Service URLs come from the environment.
 """
@@ -42,6 +45,15 @@ http = httpx.Client(timeout=60.0)
 
 def now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+# What the paged on-call engineer finds outside the AI's tools, and the fix they apply.
+ON_CALL_FIXES: dict[str, tuple[str, str, dict[str, Any]]] = {
+    "auth-service": (
+        "the node running one auth-service pod has a full conntrack table and drops upstream connections; "
+        "a rolling restart moves the pods to healthy nodes",
+        "modify_infra", {"operation": "rolling_restart"}),
+}
 
 
 def h1(text: str) -> None:
@@ -183,13 +195,45 @@ def main() -> int:
         print(f"  {inc['ticket_key']} {s}: {a['tool']} {a.get('params')} -> {res.get('outcome')}, {verdict}"
               f" ({res.get('verification', {}).get('summary', '')})")
 
-    h1("5. Outcome, postmortem and ticket correspondence")
+    h1("5. On-call finishes what the AI escalated")
+    escalated = [s for s in services if call("GET", "orchestrator", f"/incidents/{latest[s]['id']}")["status"] == "ESCALATED"]
+    if not escalated:
+        print("  nothing was escalated this run")
+    for s in escalated:
+        inc = call("GET", "orchestrator", f"/incidents/{latest[s]['id']}")
+        why = next((e["data"].get("reason") for e in reversed(inc.get("timeline", []))
+                    if e["kind"] in ("escalated", "critic_completed") and (e.get("data") or {}).get("reason")), None)
+        print(f"  {inc['ticket_key']} {s}: paged on-call because {why or 'the AI could not reach a confident root cause'}")
+        sess = call("POST", "chat", "/sessions", json={"incident_id": inc["id"], "user": APPROVER})
+        q = "what do we know so far, and what did you rule out?"
+        ans = call("POST", "chat", f"/sessions/{sess['session_id']}/messages", json={"message": q})
+        print(f"  {BOLD}on-call{RESET}: {q}\n  {BOLD}iar{RESET}: {ans['answer'][:300].replace(chr(10), chr(10) + '       ')}")
+        fix = ON_CALL_FIXES.get(s)
+        if not fix:
+            print(f"  {YELLOW}no scripted on-call fix for {s}; it stays with on-call{RESET}")
+            continue
+        finding, tool, params = fix
+        print(f"  {BOLD}on-call finds{RESET}: {finding}")
+        action = call("POST", "chat", f"/incidents/{inc['id']}/actions", json={
+            "tool": tool, "target": {"kind": "deployment", "namespace": inc.get("environment") or "prod", "name": s},
+            "params": params, "rationale": finding, "risk": "low", "reversible": True, "proposed_by": APPROVER})
+        res = call("POST", "chat", f"/incidents/{inc['id']}/actions/{action['id']}/approve", json={"approved_by": APPROVER})
+        verdict = f"{GREEN}verified healthy{RESET}" if res.get("verified") else f"{YELLOW}not verified{RESET}"
+        print(f"  {inc['ticket_key']} {s}: {tool} {params} -> {res.get('outcome')}, {verdict}"
+              f" ({res.get('verification', {}).get('summary', '')})")
+
+    h1("6. Outcome, postmortem and ticket correspondence")
+    outcome = {}
     for s in services:
         inc = call("GET", "orchestrator", f"/incidents/{latest[s]['id']}")
-        print(f"  {inc['ticket_key']} {s:18s} -> {inc['status']}")
+        outcome[s] = inc["status"]
+        via = " (escalated, finished by on-call)" if s in escalated and inc["status"] == "RESOLVED" else ""
+        print(f"  {inc['ticket_key']} {s:18s} -> {inc['status']}{via}")
+    done = sum(st == "RESOLVED" for st in outcome.values())
+    print(f"  {GREEN if done == len(services) else YELLOW}{done} of {len(services)} incidents resolved{RESET}")
     pm = call("POST", "chat", f"/incidents/{co['id']}/postmortem")
     print(f"\n{DIM}{pm['markdown'][:900]}{RESET}")
-    for key in (co["ticket_key"], full["payments-service"]["ticket_key"]):
+    for key in [full[s]["ticket_key"] for s in ("checkout-api", "payments-service", "auth-service") if s in full]:
         ticket = call("GET", "ticketing", f"/tickets/{key}")
         print(f"\n  {key} ({ticket['status']}) has {len(ticket['comments'])} comments:")
         for c in ticket["comments"]:

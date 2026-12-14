@@ -104,7 +104,12 @@ SCENARIOS: dict[str, Scenario] = {
         ],
         anomalies=[{"metric": "http_502_rate", "observation": "intermittent spikes up to 3%", "severity": "low", "started_minutes_before_alert": 25}],
         pods={"desired": 3, "ready": 3, "image": "registry.local/auth-service:v1.30.2", "restarts_last_hour": 0},
-        fix=None,
+        # Deliberately ambiguous for the AI: no recent deploy, flag or code change and healthy pods, so
+        # triage cannot reach the confidence threshold and the incident is escalated to on-call.
+        # The real cause sits outside the AI's tools: the node running one auth-service pod has a full
+        # conntrack table and drops upstream connections. The on-call engineer finds it on the node
+        # dashboards and fixes it with a rolling restart, which reschedules the pods onto healthy nodes.
+        fix=("modify_infra", {"operation": "rolling_restart"}),
     ),
 }
 

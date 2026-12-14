@@ -110,3 +110,22 @@ async def test_chat_routes_to_tools_and_proposals(tools):
     out = await graph.ainvoke({"message": "please roll back", "incident": incident}, config=cfg)
     assert out["proposal"]["tool"] == "deploy_service"
     assert "explicit approval" in out["answer"]
+
+
+async def test_escalated_auth_incident_is_fixed_by_the_on_call_restart() -> None:
+    """auth-service escalates (above); the on-call fix from the demo makes it healthy, other fixes don't."""
+    from datetime import timedelta
+
+    from tools.simulator import Simulator
+
+    from .fakes import FakeRedis
+
+    sim = Simulator(FakeRedis())
+    target = {"kind": "deployment", "namespace": "prod", "name": "auth-service"}
+    now = datetime.now(UTC)
+    wrong = await sim.apply("deploy_service", target, {"operation": "rollback"})
+    assert not wrong["resolves_simulated_issue"]
+    assert not (await sim.query_metrics("auth-service", now))["healthy"]
+    right = await sim.apply("modify_infra", target, {"operation": "rolling_restart"})
+    assert right["resolves_simulated_issue"]
+    assert (await sim.query_metrics("auth-service", now + timedelta(minutes=1)))["healthy"]
