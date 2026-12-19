@@ -1,18 +1,44 @@
 {
+  "version": "4",
+  "status": "firing",
+  "receiver": "iar",
+  "groupKey": "{}:{alertname=\"HikariPoolExhausted\"}",
+  "externalURL": "https://alertmanager.acme.internal",
+  "commonLabels": {
+    "env": "prod",
+    "cluster": "prod-eu-1",
+    "region": "eu-west-1"
+  },
+  "commonAnnotations": {},
   "alerts": [
     {
       "status": "firing",
       "fingerprint": "am-7f3a",
       "startsAt": "2026-12-12T06:49:54.071884+00:00",
+      "generatorURL": "https://prometheus.acme.internal/graph?g0.expr=hikaricp_connections_pending%7Bservice%3D%22inventory-service%22%7D+%3E+50",
       "labels": {
         "alertname": "HikariPoolExhausted",
         "service": "inventory-service",
         "severity": "critical",
-        "env": "prod"
+        "env": "prod",
+        "namespace": "inventory",
+        "team": "inventory",
+        "pod": "inventory-service-7c9d8b-5xq2m",
+        "tier": "tier-1"
       },
       "annotations": {
         "summary": "inventory-service connection pool exhausted",
-        "description": "p99 latency 4.2s, pending connections 64"
+        "description": "p99 latency 4.2s, pending connections 64",
+        "runbook_url": "https://runbooks.acme.internal/inventory-service/db-pool",
+        "dashboard_url": "https://grafana.acme.internal/d/inventory-db/inventory-service-db",
+        "query": "hikaricp_connections_pending{service=\"inventory-service\"} > 50",
+        "value": "64",
+        "threshold": "> 50",
+        "owner": "inventory-oncall",
+        "metrics": "{\"hikari_active\": 50, \"hikari_max\": 50, \"hikari_pending\": 64, \"p99_latency_s\": 4.2, \"db_cpu_pct\": 38}",
+        "recent_deploy": "{\"version\": \"v5.8.1\", \"deployed_at\": \"2026-12-07T06:49:00Z\", \"change\": \"logging tweaks\"}",
+        "log_excerpt": "2026-12-12T06:48:02Z WARN  HikariPool-1 - Connection is not available, request timed out after 30000ms\n2026-12-12T06:48:40Z ERROR inventory.sync bulk_v2 batch 1182 holding 48 connections\n2026-12-12T06:49:10Z WARN  HikariPool-1 - Pool stats (total=50, active=50, idle=0, waiting=64)",
+        "customer_impact": "Stock checks are slow; some add-to-cart calls time out"
       }
     }
   ]

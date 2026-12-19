@@ -1,10 +1,49 @@
 {
   "alert_id": "DD-88231",
+  "id": "DD-88231",
   "title": "[Triggered] payments-service pods OOMKilled",
   "alert_type": "error",
+  "alert_transition": "Triggered",
   "monitor_name": "payments-service container memory",
   "priority": "P2",
   "date": 1797058194071,
-  "tags": "service:payments-service,env:prod,team:payments",
-  "body": "3 restarts in 10m, memory at 100% of limit"
+  "org": "acme-prod",
+  "hostname": "ip-10-0-7-21.eu-west-1.compute.internal",
+  "tags": "service:payments-service,env:prod,team:payments,region:eu-west-1,kube_cluster_name:prod-eu-1,kube_namespace:payments,tier:tier-0",
+  "alert_metric": "kubernetes.memory.usage_pct",
+  "alert_query": "max(last_5m):max:kubernetes.memory.usage_pct{service:payments-service,env:prod} by {pod_name} > 95",
+  "alert_status": "Value 100.0 above threshold 95.0",
+  "alert_scope": "pod_name:payments-service-6d9f7c-xk2lq",
+  "snapshot": "https://p.datadoghq.com/snapshot/view/dd-snapshots-prod/org_1/payments-memory.png",
+  "link": "https://app.datadoghq.com/monitors/88231",
+  "body": "3 restarts in 10m, memory at 100% of limit\n\nThe JVM heap grows until the container hits its 2Gi limit and is OOMKilled. Runbook: https://runbooks.acme.internal/payments-service/oomkilled",
+  "context": {
+    "owner": "payments-oncall",
+    "threshold": "> 95%",
+    "value": "100%",
+    "metrics": {
+      "memory_usage_pct": 100,
+      "memory_limit": "2Gi",
+      "restarts_10m": 3,
+      "heap_used_mb": 1980,
+      "gc_pause_p99_ms": 740,
+      "token_cache_entries": 4100000
+    },
+    "recent_deploy": {
+      "version": "v3.2.0",
+      "previous_version": "v3.1.7",
+      "deployed_at": "2026-12-10T06:49:00Z",
+      "change": "token cache for card tokenisation"
+    },
+    "log_excerpt": [
+      "2026-12-12T06:48:57Z WARN  pay.TokenCache cache size 4.1M entries, no eviction configured",
+      "2026-12-12T06:49:03Z ERROR java.lang.OutOfMemoryError: Java heap space",
+      "2026-12-12T06:49:05Z INFO  kubelet container payments-service OOMKilled (exit 137)"
+    ],
+    "affected_endpoints": [
+      "POST /v1/payments/authorize"
+    ],
+    "customer_impact": "Card payments retry and some time out during pod restarts",
+    "dashboard_url": "https://app.datadoghq.com/dashboard/pay-jvm/payments-jvm"
+  }
 }

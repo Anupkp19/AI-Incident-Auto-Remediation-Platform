@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     dedup_max_window_seconds: int = 3600
     correlation_window_seconds: int = 600
     webhook_secret: str = ""  # optional HMAC secret for inbound webhooks
+    # largest webhook body accepted (rich alerts with logs and metrics are a few KB; a grouped
+    # Alertmanager notification can carry hundreds of alerts). Bigger bodies get HTTP 413.
+    max_alert_body_bytes: int = 1_048_576
+    max_alerts_per_request: int = 500
 
     # --- LLM routing ------------------------------------------------------
     # Ordered provider chain. The first healthy provider wins; on 403 (and other

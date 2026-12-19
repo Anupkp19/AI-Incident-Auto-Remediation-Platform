@@ -27,7 +27,7 @@ from iar_common import prompts
 from iar_common.config import Settings
 from iar_common.http import ServiceClient
 from iar_common.llm import AllProvidersFailedError, Budget, BudgetExceededError, LLMRouter
-from iar_common.models import Critique, TriageReport
+from iar_common.models import Critique, TriageReport, alert_prompt_view
 
 CRITIC_TOOLS = {"query_code", "query_logs", "query_metrics", "query_feature_flags", "query_deployment_history"}
 
@@ -71,7 +71,8 @@ def build_critic_graph(deps: Deps):
         it = state.get("iteration", 0) + 1
         payload = {"report": state["report"], "findings": state.get("findings", []), "new_evidence": state.get("new_evidence", []),
                    "iteration": it, "max_iterations": s.critic_max_iterations, "confidence_threshold": s.confidence_threshold,
-                   "service": state["alert"]["service"]}
+                   "service": state["alert"]["service"],
+                   "alert": alert_prompt_view(state["alert"], max_log_lines=5)}
         try:
             res, meta = await deps.llm.structured("critique", prompts.CRITIQUE, payload, Critique, budget)
             c = res.model_dump()

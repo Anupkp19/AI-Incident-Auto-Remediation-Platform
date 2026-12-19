@@ -1,17 +1,81 @@
 {
   "event": {
+    "id": "01F9WEBHOOKEVT",
     "event_type": "incident.triggered",
+    "resource_type": "incident",
     "occurred_at": "2026-12-12T06:49:54.071863+00:00",
+    "agent": {
+      "type": "service_reference",
+      "summary": "Datadog integration"
+    },
     "data": {
       "id": "PD-Q1W2E3",
+      "type": "incident",
+      "number": 48213,
       "title": "checkout-api HTTP 5xx error rate above 5%",
+      "status": "triggered",
+      "urgency": "high",
+      "created_at": "2026-12-12T06:49:50Z",
+      "html_url": "https://acme.pagerduty.com/incidents/PD-Q1W2E3",
       "service": {
-        "summary": "checkout-api"
+        "id": "PSVC01",
+        "summary": "checkout-api",
+        "html_url": "https://acme.pagerduty.com/service-directory/PSVC01"
       },
       "priority": {
         "summary": "P1"
       },
-      "description": "Error rate 18% over 5m on POST /v1/checkout"
+      "escalation_policy": {
+        "summary": "Checkout primary on-call"
+      },
+      "teams": [
+        {
+          "summary": "checkout"
+        }
+      ],
+      "assignees": [
+        {
+          "summary": "Checkout primary on-call"
+        }
+      ],
+      "description": "Error rate 18% over 5m on POST /v1/checkout",
+      "custom_details": {
+        "env": "prod",
+        "region": "eu-west-1",
+        "cluster": "prod-eu-1",
+        "namespace": "checkout",
+        "tier": "tier-0",
+        "owner": "checkout-oncall",
+        "query": "sum(rate(http_requests_total{service=\"checkout-api\",code=~\"5..\"}[5m])) / sum(rate(http_requests_total{service=\"checkout-api\"}[5m]))",
+        "threshold": "> 0.05",
+        "value": "0.18",
+        "affected_endpoints": [
+          "POST /v1/checkout",
+          "POST /v1/checkout/confirm"
+        ],
+        "customer_impact": "About 1 in 5 checkouts fail with HTTP 500; cart and browse are unaffected",
+        "metrics": {
+          "error_rate": 0.18,
+          "requests_per_second": 1240,
+          "p99_latency_ms": 870,
+          "orders_per_minute": 312,
+          "orders_per_minute_baseline": 405
+        },
+        "recent_deploy": {
+          "version": "v2.14.0",
+          "previous_version": "v2.13.4",
+          "deployed_at": "2026-12-12T06:31:40Z",
+          "by": "ci-bot",
+          "change": "refactor price formatting; currency now read from request context"
+        },
+        "log_excerpt": [
+          "2026-12-12T06:49:41Z ERROR checkout.pricing KeyError: 'currency' (request_id=7f3a2c)",
+          "2026-12-12T06:49:42Z ERROR checkout.api POST /v1/checkout 500 in 41ms",
+          "2026-12-12T06:49:44Z ERROR checkout.pricing KeyError: 'currency' (request_id=9b1d0e)"
+        ],
+        "runbook_url": "https://runbooks.acme.internal/checkout-api/high-5xx",
+        "dashboard_url": "https://grafana.acme.internal/d/checkout-golden/checkout-api?var-env=prod"
+      }
     }
   }
 }

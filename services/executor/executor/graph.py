@@ -32,7 +32,7 @@ from iar_common.llm import AllProvidersFailedError, Budget, BudgetExceededError,
 from iar_common.llm.heuristic import ALL_SPECIALISTS, HeuristicChatModel
 from iar_common.logging import get_logger
 from iar_common.memory import MemoryStore
-from iar_common.models import Classification, RollingSummary, SpecialistFinding, TriageReport
+from iar_common.models import Classification, RollingSummary, SpecialistFinding, TriageReport, alert_prompt_view
 
 log = get_logger(__name__)
 
@@ -103,7 +103,7 @@ def build_triage_graph(deps: Deps):
         budget.charge_step()
         try:
             res, meta = await deps.llm.structured("classify", prompts.CLASSIFY,
-                                                  {"alert": state["alert"], "memory": state.get("memory_context", {})},
+                                                  {"alert": alert_prompt_view(state["alert"]), "memory": state.get("memory_context", {})},
                                                   Classification, budget)
             return {"classification": res.model_dump(), "providers": [meta["provider"]], "llm_attempts": meta["attempts"],
                     "trace": [f"classify ({meta['provider']})"]}
@@ -143,7 +143,7 @@ def build_triage_graph(deps: Deps):
             return {"findings": [{"specialist": name, "tool": tool, "key_claims": [f"{tool} unavailable"], "signals": {},
                                   "signal_strength": 0.0, "anomalies_detected": False, "citations": []}],
                     "errors": [f"{tool}: {exc}"], "trace": [f"specialist:{name} (tool failed)"]}
-        payload = {"specialist": name, "alert": alert, "tool_output": output}
+        payload = {"specialist": name, "alert": alert_prompt_view(alert, max_log_lines=4), "tool_output": output}
         provider = "offline-budget"
         try:
             res, meta = await deps.llm.structured("specialist", prompts.SPECIALIST.format(specialist=name), payload,
@@ -190,7 +190,7 @@ def build_triage_graph(deps: Deps):
     async def synthesize(state: TriageState, config: RunnableConfig) -> dict:
         budget = _budget(config)
         budget.charge_step()
-        payload = {"alert": state["alert"], "classification": state.get("classification", {}),
+        payload = {"alert": alert_prompt_view(state["alert"]), "classification": state.get("classification", {}),
                    "findings": state.get("working_findings") or state.get("findings", []), "memory": state.get("memory_context", {}),
                    "confidence_threshold": s.confidence_threshold}
         try:

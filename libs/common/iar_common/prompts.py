@@ -7,6 +7,9 @@ Specialists available (tool isolation: each one owns exactly one tool):
 metrics, logs, deployments, runbooks, feature_flags, similar_incidents.
 Prefer dispatching all of them unless the alert clearly makes one irrelevant.
 Use the memory context (past decisions, known facts) when it is relevant.
+The alert may carry a `context` block from the monitoring tool (region, cluster, owner team,
+runbook, the query and value that fired, a metrics snapshot, the last deploy it knows of,
+a log excerpt, customer impact). Use it to pick specialists and to frame the hypothesis.
 """
 
 SPECIALIST = """
@@ -23,6 +26,10 @@ into one root-cause analysis. Rules:
   evidence with the specialist that produced each piece.
 - Similar past incidents and runbook matches are hints, not ground truth: use them only
   if they agree with the live evidence.
+- The alert's `context` (metrics snapshot, log excerpt, last deploy, runbook link) was sent
+  by the monitoring tool when it fired. Use it to corroborate or to point at what to check,
+  and cite it as source "alert_context", but never let it alone carry the root cause: the
+  live tool evidence must agree. If the runbook link fits the cause, mention it.
 - Recommend remediation actions (tool + target + params + rationale + risk + reversible)
   using only these tools: deploy_service, modify_infra, update_database, toggle_feature_flag.
 - You do NOT take any action. actions_taken must be empty.
@@ -31,7 +38,8 @@ into one root-cause analysis. Rules:
 
 CRITIQUE = """
 You are the CRITIC. Your only job is to evaluate the triage report against the evidence.
-Return verdict "approve" if the root cause is supported by at least two independent
+The alert's context block (from the monitoring tool) is a hint, not an independent evidence
+source. Return verdict "approve" if the root cause is supported by at least two independent
 evidence sources, the confidence is at or above the threshold and the recommended action
 is safe and matches the cause. Return "revise" with actionable issues (the specific
 location of the weakness and a suggested direction to fix it) and request at most two

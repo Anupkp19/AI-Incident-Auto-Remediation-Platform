@@ -1,20 +1,81 @@
 {
   "Type": "Notification",
+  "MessageId": "5a6b7c8d-0000-4000-8000-000000000001",
+  "TopicArn": "arn:aws:sns:eu-west-1:123456789012:iar-alarms",
+  "Subject": "ALARM: \"auth-service-ALB-5xx\" in EU (Ireland)",
+  "Timestamp": "2026-12-12T06:49:54.071Z",
   "Message": {
     "AlarmName": "auth-service-ALB-5xx",
+    "AlarmDescription": "warning ALB 502s on auth-service\nTeam: identity\nOwner: identity-oncall\nTier: tier-1\nRunbook: https://runbooks.acme.internal/auth-service/upstream-502\nDashboard: https://grafana.acme.internal/d/auth-alb/auth-service-alb",
+    "AWSAccountId": "123456789012",
     "NewStateValue": "ALARM",
-    "StateChangeTime": "2026-12-12T06:49:54.071887+00:00",
-    "AlarmDescription": "warning ALB 502s on auth-service",
+    "OldStateValue": "OK",
     "NewStateReason": "Threshold crossed: 7 datapoints > 10",
+    "NewStateReasonData": {
+      "version": "1.0",
+      "queryDate": "2026-12-12T06:49:54.000+0000",
+      "statistic": "Sum",
+      "period": 60,
+      "threshold": 10.0,
+      "recentDatapoints": [
+        4.0,
+        12.0,
+        9.0,
+        15.0,
+        11.0,
+        7.0,
+        13.0
+      ]
+    },
+    "StateChangeTime": "2026-12-12T06:49:54.071887+00:00",
+    "Region": "EU (Ireland)",
     "AlarmArn": "arn:aws:cloudwatch:eu-west-1:123456789012:alarm:auth-service-ALB-5xx",
     "Trigger": {
       "MetricName": "HTTPCode_Target_5XX_Count",
+      "Namespace": "AWS/ApplicationELB",
+      "Statistic": "SUM",
+      "Period": 60,
+      "EvaluationPeriods": 7,
+      "ComparisonOperator": "GreaterThanThreshold",
+      "Threshold": 10.0,
       "Dimensions": [
         {
           "name": "ServiceName",
           "value": "auth-service"
+        },
+        {
+          "name": "LoadBalancer",
+          "value": "app/auth-prod/50dc6c495c0c9188"
+        },
+        {
+          "name": "TargetGroup",
+          "value": "targetgroup/auth-service/943f017f100becff"
         }
       ]
+    },
+    "Context": {
+      "cluster": "prod-eu-1",
+      "namespace": "identity",
+      "metrics": {
+        "http_502_rate_pct": 3.1,
+        "target_response_time_p99_ms": 210,
+        "healthy_targets": 3,
+        "unhealthy_targets": 0
+      },
+      "recent_deploy": {
+        "version": "v1.30.2",
+        "deployed_at": "2026-12-03T06:49:00Z",
+        "change": "jwt library patch"
+      },
+      "log_excerpt": [
+        "2026-12-12T06:24:10Z WARN envoy upstream connect error or disconnect/reset before headers. reset reason: connection termination",
+        "2026-12-12T06:31:52Z WARN envoy upstream connect error or disconnect/reset before headers. reset reason: connection termination"
+      ],
+      "affected_endpoints": [
+        "POST /oauth/token",
+        "GET /userinfo"
+      ],
+      "customer_impact": "About 3% of logins fail on the first try and succeed on retry"
     }
   }
 }

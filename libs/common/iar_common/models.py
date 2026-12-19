@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Literal
@@ -43,6 +44,154 @@ class IncidentStatus(StrEnum):
 TERMINAL_STATUSES = {IncidentStatus.RESOLVED}
 
 
+# --- alert context ---------------------------------------------------------------
+# Monitoring tools send far more than a title: where it runs, who owns it, the runbook,
+# the dashboard, the numbers that tripped the alert, the last deploy and a few log lines.
+# Normalizers map each vendor's fields onto this one shape so every service can use it.
+
+CONTEXT_LIST_LIMIT = 20  # log lines / links kept per alert
+CONTEXT_TEXT_LIMIT = 500  # characters kept per log line or value
+CONTEXT_METRICS_LIMIT = 30
+
+
+def _clip(value: Any, limit: int = CONTEXT_TEXT_LIMIT) -> str:
+    text = str(value)
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+class AlertContext(BaseModel):
+    """Structured context carried by an alert (everything optional)."""
+
+    region: str | None = None
+    cluster: str | None = None
+    namespace: str | None = None
+    host: str | None = None
+    team: str | None = None
+    owner: str | None = None
+    tier: str | None = None
+    runbook_url: str | None = None
+    dashboard_url: str | None = None
+    source_url: str | None = None
+    query: str | None = None  # the monitor expression that fired
+    threshold: str | None = None
+    value: str | None = None  # observed value when it fired
+    metrics: dict[str, Any] = Field(default_factory=dict)  # snapshot of related numbers
+    recent_deploy: dict[str, Any] | None = None  # what the monitoring tool knows about the last deploy
+    log_excerpt: list[str] = Field(default_factory=list)
+    affected_endpoints: list[str] = Field(default_factory=list)
+    customer_impact: str | None = None
+    links: list[str] = Field(default_factory=list)
+    extra: dict[str, Any] = Field(default_factory=dict)  # vendor fields with no slot above
+
+    @field_validator("log_excerpt", "links", "affected_endpoints", mode="before")
+    @classmethod
+    def _bounded_list(cls, v: Any) -> list[str]:
+        if v is None:
+            return []
+        if isinstance(v, str):
+            v = [line for line in v.splitlines() if line.strip()]
+        return [_clip(x) for x in list(v)[:CONTEXT_LIST_LIMIT]]
+
+    @field_validator("metrics", mode="before")
+    @classmethod
+    def _bounded_metrics(cls, v: Any) -> dict[str, Any]:
+        if not isinstance(v, dict):
+            return {}
+        return {str(k)[:80]: (x if isinstance(x, (int, float)) else _clip(x, 120)) for k, x in list(v.items())[:CONTEXT_METRICS_LIMIT]}
+
+    @field_validator("region", "cluster", "namespace", "host", "team", "owner", "tier", "runbook_url", "dashboard_url",
+                     "source_url", "query", "threshold", "value", "customer_impact", mode="before")
+    @classmethod
+    def _text(cls, v: Any) -> str | None:
+        return None if v in (None, "") else _clip(v)
+
+    def is_empty(self) -> bool:
+        return not self.model_dump(exclude_defaults=True)
+
+    def for_prompt(self, max_log_lines: int = 8) -> dict[str, Any]:
+        """Compact view for LLM prompts: drops empty fields, keeps the newest log lines."""
+        d = self.model_dump(exclude_defaults=True)
+        if "log_excerpt" in d:
+            d["log_excerpt"] = d["log_excerpt"][-max_log_lines:]
+        if "extra" in d:
+            d["extra"] = {k: _clip(v, 200) for k, v in list(d["extra"].items())[:10]}
+        return d
+
+    def merged_with(self, newer: AlertContext) -> AlertContext:
+        """Context of an incident after another alert joins it: newer values win, numbers are
+        refreshed, log lines and links are appended (bounded)."""
+        old, new = self.model_dump(), newer.model_dump(exclude_defaults=True)
+        for k, v in new.items():
+            if k in ("log_excerpt", "links", "affected_endpoints"):
+                old[k] = list(dict.fromkeys([*old.get(k, []), *v]))[-CONTEXT_LIST_LIMIT:]
+            elif k in ("metrics", "extra"):
+                old[k] = {**old.get(k, {}), **v}
+            else:
+                old[k] = v
+        return AlertContext.model_validate(old)
+
+
+_CONTEXT_ALIASES: dict[str, tuple[str, ...]] = {
+    "region": ("region", "aws_region", "location", "zone", "availability_zone", "datacenter", "dc"),
+    "cluster": ("cluster", "kube_cluster_name", "cluster_name", "k8s_cluster", "ecs_cluster"),
+    "namespace": ("namespace", "kube_namespace", "k8s_namespace"),
+    "host": ("host", "hostname", "instance", "pod", "pod_name", "node"),
+    "team": ("team", "owner_team", "squad", "escalation_team"),
+    "owner": ("owner", "service_owner", "oncall", "on_call"),
+    "tier": ("tier", "criticality", "service_tier"),
+    "runbook_url": ("runbook_url", "runbook", "playbook", "playbook_url"),
+    "dashboard_url": ("dashboard_url", "dashboard", "grafana_url", "snapshot", "snapshot_url"),
+    "source_url": ("source_url", "generatorurl", "generator_url", "link", "html_url", "event_url", "alert_url"),
+    "query": ("query", "alert_query", "expr", "expression"),
+    "threshold": ("threshold",),
+    "value": ("value", "current_value", "alert_value", "observed_value"),
+    "metrics": ("metrics", "metrics_snapshot", "snapshot_metrics"),
+    "recent_deploy": ("recent_deploy", "last_deploy", "deployment", "last_deployment"),
+    "log_excerpt": ("log_excerpt", "logs", "log_lines", "sample_logs", "error_logs"),
+    "affected_endpoints": ("affected_endpoints", "endpoints", "routes"),
+    "customer_impact": ("customer_impact", "impact", "business_impact"),
+    "links": ("links", "urls"),
+}
+_ALIAS_TO_FIELD = {alias: f for f, aliases in _CONTEXT_ALIASES.items() for alias in aliases}
+
+
+def context_from(*sources: dict[str, Any] | None, extra_keys: tuple[str, ...] = ()) -> AlertContext:
+    """Build an AlertContext from vendor dicts (labels, annotations, custom details ...).
+    Known keys fill their slot (first source wins); `extra_keys` are kept under `extra`."""
+    found: dict[str, Any] = {}
+    extra: dict[str, Any] = {}
+    for src in sources:
+        for key, value in (src or {}).items():
+            if value in (None, "", [], {}):
+                continue
+            k = str(key).strip().lower().replace("-", "_").replace(" ", "_")
+            field = _ALIAS_TO_FIELD.get(k)
+            if field and field not in found:
+                if field in ("metrics", "recent_deploy") and isinstance(value, str) and value.strip().startswith("{"):
+                    try:
+                        value = json.loads(value)
+                    except ValueError:
+                        continue
+                if field == "links" and isinstance(value, list):
+                    value = [x.get("href", x) if isinstance(x, dict) else x for x in value]
+                found[field] = value
+            elif k in extra_keys and k not in extra:
+                extra[k] = value
+    if extra:
+        found["extra"] = extra
+    try:
+        return AlertContext.model_validate(found)
+    except ValueError:  # a vendor sent an odd type: keep what validates on its own
+        ok = {}
+        for k, v in found.items():
+            try:
+                AlertContext.model_validate({k: v})
+                ok[k] = v
+            except ValueError:
+                continue
+        return AlertContext.model_validate(ok)
+
+
 class NormalizedAlert(BaseModel):
     """Alert after standardization, independent of the monitoring vendor."""
 
@@ -56,8 +205,15 @@ class NormalizedAlert(BaseModel):
     severity: Severity = Severity.P3
     environment: str = "prod"
     labels: dict[str, str] = Field(default_factory=dict)
+    annotations: dict[str, str] = Field(default_factory=dict)  # free-text vendor annotations
+    context: AlertContext = Field(default_factory=AlertContext)
     fired_at: datetime = Field(default_factory=utcnow)
     raw: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("annotations", mode="before")
+    @classmethod
+    def _bounded_annotations(cls, v: Any) -> dict[str, str]:
+        return {str(k)[:80]: _clip(x, 2000) for k, x in list((v or {}).items())[:50]}
 
     @field_validator("service", "condition")
     @classmethod
@@ -176,3 +332,22 @@ class RollingSummary(BaseModel):
     open_items: list[str] = Field(default_factory=list)
     key_facts: list[str] = Field(default_factory=list)
     narrative: str = ""
+
+
+def alert_prompt_view(alert: dict[str, Any], max_log_lines: int = 8) -> dict[str, Any]:
+    """The alert as LLM prompts see it: core fields plus a compact context block.
+    Bounded so a large vendor payload cannot blow the agent's token budget."""
+    keep = ("service", "title", "description", "severity", "environment", "condition", "source", "fired_at", "labels")
+    view = {k: alert[k] for k in keep if alert.get(k) not in (None, "", {}, [])}
+    if view.get("description"):
+        view["description"] = _clip(view["description"], 1000)
+    ctx = alert.get("context") or {}
+    if ctx:
+        compact = AlertContext.model_validate(ctx).for_prompt(max_log_lines)
+        if compact:
+            view["context"] = compact
+    ann = {k: _clip(v, 300) for k, v in (alert.get("annotations") or {}).items()
+           if k.lower() not in ("summary", "description", "runbook_url", "dashboard_url")}
+    if ann:
+        view["annotations"] = dict(list(ann.items())[:10])
+    return view

@@ -82,14 +82,14 @@ flowchart LR
 
 | Step | Service | What happens | Where it is stored |
 |---|---|---|---|
-| 1 | ingestion | Vendor payload is normalized (`normalizers.py`). Recovery/OK events are dropped. Optional HMAC signature check (`WEBHOOK_SECRET`). | `alerts` (Postgres) |
+| 1 | ingestion | Bodies above `MAX_ALERT_BODY_BYTES` (1 MiB) or `MAX_ALERTS_PER_REQUEST` get HTTP 413. Vendor payload is normalized (`normalizers.py`), including its context: region, cluster, owner team, runbook and dashboard links, the query and value that fired, a metrics snapshot, the last deploy, log lines and customer impact (`AlertContext`, bounded). Recovery/OK events are dropped. Optional HMAC signature check (`WEBHOOK_SECRET`). | `alerts` incl. `context`, `annotations` (Postgres) |
 | 2 | ingestion | Dedup (`iar_common/dedup.py`): `SET dedup:<fingerprint> NX EX 900` where fingerprint = sha256(env, service, condition); a `:meta` hash keeps first/last seen and the count. Each repeat slides the window by `DEDUP_TTL_SECONDS` (capped at `DEDUP_MAX_WINDOW_SECONDS` after the first alert), so an alert storm from a cascading failure stays one incident. Duplicates are kept and published with `duplicate=true`, `dedup_of` and `dedup_count`, so they count towards the incident. | Redis `dedup:*` |
 | 3 | ingestion | The alert row is written first, then published to Kafka (idempotent producer, `acks=all`). If Kafka is down the **outbox relay** republishes `pending_publish` rows: no alert is lost. | `alerts.status` |
-| 4 | orchestrator | Correlation: one open incident per `(env, service)` within `CORRELATION_WINDOW_SECONDS`. A related alert raises the incident severity if higher. A new incident gets a ticket and an SLA deadline (P1 90 s, P2 5 min, P3 15 min). | `incidents`, `incident_events`, Redis `corr:*` |
+| 4 | orchestrator | Correlation: one open incident per `(env, service)` within `CORRELATION_WINDOW_SECONDS`. A related alert raises the incident severity if higher. A new incident gets a ticket (its description lists owner, impact, metrics, last deploy, log lines, runbook and dashboard) and an SLA deadline (P1 90 s, P2 5 min, P3 15 min). The incident keeps the merged context of all its alerts. | `incidents` incl. `context`, `incident_events`, Redis `corr:*` |
 | 5 | orchestrator | The incident is published to `incidents.p1` / `p2` / `p3`, so P1 work never queues behind P3 work. In production a dedicated `executor-p1` pool consumes only P1. | Kafka |
 | 6 | executor | The LangGraph triage graph runs (section 3). A distributed lock (`lock:triage:<id>`) makes Kafka redelivery safe. | `incidents.triage_report`, `decisions` |
 | 7 | critic | If confidence is below 0.8, an action is risky, or nothing actionable was found, the critic loop challenges the report and gathers more evidence. | `incidents.critic_report` |
-| 8 | ticketing | Triage, critic findings and **each command to run as a separate comment** are posted to the ticket (and mirrored to Jira/Slack when configured). | `tickets`, `ticket_comments` |
+| 8 | ticketing | Triage, critic findings and **each command to run as a separate comment** are posted to the ticket (and mirrored to Jira/Slack when configured). Pages go to the owner team's channel `#oncall-<team>` with the runbook link. | `tickets`, `ticket_comments` |
 | 9 | iar-chat | The on-call engineer can ask questions in IAR Chat, then approves or rejects each proposed action. Approval mints a short-lived HMAC token bound to that action. | `chat_*`, `proposed_actions` |
 | 10 | actuator | Verifies the token, takes a per-target lock, refuses duplicates, applies the change, waits, then verifies the service's golden signals. | `action_audit` |
 | 11 | orchestrator | When verification is healthy the incident is resolved, the correlation window and the dedup windows of its alerts are closed (a recurrence opens a new incident) and the incident is indexed into vector memory so future triage finds it as a similar case. | `incident_memory`, `memory_entries` |
@@ -199,3 +199,13 @@ anywhere; set `EMBEDDING_PROVIDER=openai` for `text-embedding-3-small`.
 * Kafka partitions are keyed by service, so one noisy service cannot reorder another's
   incidents; the per-incident lock keeps redelivery safe.
 * `GET /scaling` on the orchestrator reports backlog per priority and consumer lag.
+
+## Alert context in the prompts
+
+Every LLM task that looks at the alert gets `alert_prompt_view(alert)`: the core fields plus
+a compact `context` block (empty fields dropped, the newest 8 log lines, at most 1,000
+characters of description). The classify, synthesize and critic prompts say how to use it:
+it frames the hypothesis and points at what to check, it is cited as `alert_context`, and it
+never counts as independent evidence on its own, because the monitoring tool's snapshot is
+not a live reading.
+

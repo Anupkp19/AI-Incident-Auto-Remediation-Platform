@@ -3,5 +3,34 @@
   "service": "orders-service",
   "message": "orders-service queue backlog growing",
   "summary": "consumer lag 120k",
-  "entity_id": "zd-123"
+  "entity_id": "zd-123",
+  "urls": [
+    {
+      "href": "https://grafana.acme.internal/d/orders-kafka/orders-consumer-lag"
+    }
+  ],
+  "payload": {
+    "env": "prod",
+    "region": "eu-west-1",
+    "cluster": "prod-eu-1",
+    "namespace": "orders",
+    "team": "orders",
+    "owner": "orders-oncall",
+    "urgency": "high",
+    "query": "sum(kafka_consumergroup_lag{group=\"orders-fulfilment\"}) > 50000",
+    "threshold": "> 50000",
+    "value": "120412",
+    "metrics": {
+      "consumer_lag": 120412,
+      "consumers": 4,
+      "consume_rate_per_s": 310,
+      "produce_rate_per_s": 1900
+    },
+    "log_excerpt": [
+      "2026-12-12T06:47:30Z WARN orders.consumer rebalance in progress for group orders-fulfilment",
+      "2026-12-12T06:48:12Z ERROR orders.consumer processing took 9.8s for order 88123 (timeout 5s)"
+    ],
+    "runbook_url": "https://runbooks.acme.internal/orders-service/consumer-lag",
+    "customer_impact": "Order confirmation emails are delayed by about 20 minutes"
+  }
 }

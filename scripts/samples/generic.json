@@ -1,10 +1,40 @@
 {
   "source": "generic",
+  "id": "gen-5521",
   "service": "search-service",
   "title": "search-service p99 latency above 2s",
+  "description": "p99 latency 2.6s over 10m on GET /v1/search",
   "severity": "warning",
   "environment": "prod",
+  "fired_at": "2026-12-12T06:49:54Z",
   "labels": {
-    "team": "search"
+    "team": "search",
+    "region": "eu-west-1",
+    "tier": "tier-2"
+  },
+  "annotations": {
+    "note": "index rebuild scheduled nightly at 06:30 UTC"
+  },
+  "context": {
+    "cluster": "prod-eu-1",
+    "namespace": "search",
+    "owner": "search-oncall",
+    "query": "histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket{service=\"search-service\"}[10m])) by (le))",
+    "threshold": "> 2s",
+    "value": "2.6s",
+    "metrics": {
+      "p99_latency_s": 2.6,
+      "p50_latency_ms": 180,
+      "requests_per_second": 420,
+      "es_heap_pct": 81
+    },
+    "log_excerpt": [
+      "2026-12-12T06:46:01Z WARN search.es slow query 2.4s index=products-v12"
+    ],
+    "affected_endpoints": [
+      "GET /v1/search"
+    ],
+    "runbook_url": "https://runbooks.acme.internal/search-service/latency",
+    "dashboard_url": "https://grafana.acme.internal/d/search-golden/search-service"
   }
 }

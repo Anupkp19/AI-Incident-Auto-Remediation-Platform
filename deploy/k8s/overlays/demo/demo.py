@@ -19,6 +19,7 @@ Only the standard library and httpx are used. Service URLs come from the environ
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time
@@ -69,28 +70,266 @@ def call(method: str, svc: str, path: str, **kw) -> Any:
 
 
 def alerts() -> list[tuple[str, str, dict]]:
-    """(label, source, payload) - one alert per vendor format."""
+    """(label, source, payload) - one rich alert per vendor format, the same shapes as
+    scripts/samples/*.json: labels, owner team, runbook and dashboard links, the query and
+    value that fired, a metrics snapshot, the last deploy and a log excerpt."""
     return [
         ("checkout-api 5xx spike (PagerDuty)", "pagerduty", {
-            "event": {"event_type": "incident.triggered", "occurred_at": now(), "data": {
-                "id": "PD-Q1W2E3", "title": "checkout-api HTTP 5xx error rate above 5%",
-                "service": {"summary": "checkout-api"}, "priority": {"summary": "P1"},
-                "description": "Error rate 18% over 5m on POST /v1/checkout"}}}),
+          "event": {
+            "id": "01F9WEBHOOKEVT",
+            "event_type": "incident.triggered",
+            "resource_type": "incident",
+            "occurred_at": now(),
+            "agent": {
+              "type": "service_reference",
+              "summary": "Datadog integration"
+            },
+            "data": {
+              "id": "PD-Q1W2E3",
+              "type": "incident",
+              "number": 48213,
+              "title": "checkout-api HTTP 5xx error rate above 5%",
+              "status": "triggered",
+              "urgency": "high",
+              "created_at": now(),
+              "html_url": "https://acme.pagerduty.com/incidents/PD-Q1W2E3",
+              "service": {
+                "id": "PSVC01",
+                "summary": "checkout-api",
+                "html_url": "https://acme.pagerduty.com/service-directory/PSVC01"
+              },
+              "priority": {
+                "summary": "P1"
+              },
+              "escalation_policy": {
+                "summary": "Checkout primary on-call"
+              },
+              "teams": [
+                {
+                  "summary": "checkout"
+                }
+              ],
+              "assignees": [
+                {
+                  "summary": "Checkout primary on-call"
+                }
+              ],
+              "description": "Error rate 18% over 5m on POST /v1/checkout",
+              "custom_details": {
+                "env": "prod",
+                "region": "eu-west-1",
+                "cluster": "prod-eu-1",
+                "namespace": "checkout",
+                "tier": "tier-0",
+                "owner": "checkout-oncall",
+                "query": "sum(rate(http_requests_total{service=\"checkout-api\",code=~\"5..\"}[5m])) / sum(rate(http_requests_total{service=\"checkout-api\"}[5m]))",
+                "threshold": "> 0.05",
+                "value": "0.18",
+                "affected_endpoints": [
+                  "POST /v1/checkout",
+                  "POST /v1/checkout/confirm"
+                ],
+                "customer_impact": "About 1 in 5 checkouts fail with HTTP 500; cart and browse are unaffected",
+                "metrics": {
+                  "error_rate": 0.18,
+                  "requests_per_second": 1240,
+                  "p99_latency_ms": 870,
+                  "orders_per_minute": 312,
+                  "orders_per_minute_baseline": 405
+                },
+                "recent_deploy": {
+                  "version": "v2.14.0",
+                  "previous_version": "v2.13.4",
+                  "deployed_at": "2026-12-12T06:31:40Z",
+                  "by": "ci-bot",
+                  "change": "refactor price formatting; currency now read from request context"
+                },
+                "log_excerpt": [
+                  "2026-12-12T06:49:41Z ERROR checkout.pricing KeyError: 'currency' (request_id=7f3a2c)",
+                  "2026-12-12T06:49:42Z ERROR checkout.api POST /v1/checkout 500 in 41ms",
+                  "2026-12-12T06:49:44Z ERROR checkout.pricing KeyError: 'currency' (request_id=9b1d0e)"
+                ],
+                "runbook_url": "https://runbooks.acme.internal/checkout-api/high-5xx",
+                "dashboard_url": "https://grafana.acme.internal/d/checkout-golden/checkout-api?var-env=prod"
+              }
+            }
+          }
+        }),
         ("payments-service OOMKilled (Datadog)", "datadog", {
-            "alert_id": "DD-88231", "title": "[Triggered] payments-service pods OOMKilled", "alert_type": "error",
-            "monitor_name": "payments-service container memory", "priority": "P2", "date": int(time.time() * 1000),
-            "tags": "service:payments-service,env:prod,team:payments", "body": "3 restarts in 10m, memory at 100% of limit"}),
+          "alert_id": "DD-88231",
+          "id": "DD-88231",
+          "title": "[Triggered] payments-service pods OOMKilled",
+          "alert_type": "error",
+          "alert_transition": "Triggered",
+          "monitor_name": "payments-service container memory",
+          "priority": "P2",
+          "date": int(time.time() * 1000),
+          "org": "acme-prod",
+          "hostname": "ip-10-0-7-21.eu-west-1.compute.internal",
+          "tags": "service:payments-service,env:prod,team:payments,region:eu-west-1,kube_cluster_name:prod-eu-1,kube_namespace:payments,tier:tier-0",
+          "alert_metric": "kubernetes.memory.usage_pct",
+          "alert_query": "max(last_5m):max:kubernetes.memory.usage_pct{service:payments-service,env:prod} by {pod_name} > 95",
+          "alert_status": "Value 100.0 above threshold 95.0",
+          "alert_scope": "pod_name:payments-service-6d9f7c-xk2lq",
+          "snapshot": "https://p.datadoghq.com/snapshot/view/dd-snapshots-prod/org_1/payments-memory.png",
+          "link": "https://app.datadoghq.com/monitors/88231",
+          "body": "3 restarts in 10m, memory at 100% of limit\n\nThe JVM heap grows until the container hits its 2Gi limit and is OOMKilled. Runbook: https://runbooks.acme.internal/payments-service/oomkilled",
+          "context": {
+            "owner": "payments-oncall",
+            "threshold": "> 95%",
+            "value": "100%",
+            "metrics": {
+              "memory_usage_pct": 100,
+              "memory_limit": "2Gi",
+              "restarts_10m": 3,
+              "heap_used_mb": 1980,
+              "gc_pause_p99_ms": 740,
+              "token_cache_entries": 4100000
+            },
+            "recent_deploy": {
+              "version": "v3.2.0",
+              "previous_version": "v3.1.7",
+              "deployed_at": "2026-12-10T06:49:00Z",
+              "change": "token cache for card tokenisation"
+            },
+            "log_excerpt": [
+              "2026-12-12T06:48:57Z WARN  pay.TokenCache cache size 4.1M entries, no eviction configured",
+              "2026-12-12T06:49:03Z ERROR java.lang.OutOfMemoryError: Java heap space",
+              "2026-12-12T06:49:05Z INFO  kubelet container payments-service OOMKilled (exit 137)"
+            ],
+            "affected_endpoints": [
+              "POST /v1/payments/authorize"
+            ],
+            "customer_impact": "Card payments retry and some time out during pod restarts",
+            "dashboard_url": "https://app.datadoghq.com/dashboard/pay-jvm/payments-jvm"
+          }
+        }),
         ("inventory-service DB pool exhausted (Alertmanager)", "alertmanager", {
-            "alerts": [{"status": "firing", "fingerprint": "am-7f3a", "startsAt": now(),
-                        "labels": {"alertname": "HikariPoolExhausted", "service": "inventory-service", "severity": "critical", "env": "prod"},
-                        "annotations": {"summary": "inventory-service connection pool exhausted",
-                                        "description": "p99 latency 4.2s, pending connections 64"}}]}),
+          "version": "4",
+          "status": "firing",
+          "receiver": "iar",
+          "groupKey": "{}:{alertname=\"HikariPoolExhausted\"}",
+          "externalURL": "https://alertmanager.acme.internal",
+          "commonLabels": {
+            "env": "prod",
+            "cluster": "prod-eu-1",
+            "region": "eu-west-1"
+          },
+          "commonAnnotations": {},
+          "alerts": [
+            {
+              "status": "firing",
+              "fingerprint": "am-7f3a",
+              "startsAt": now(),
+              "generatorURL": "https://prometheus.acme.internal/graph?g0.expr=hikaricp_connections_pending%7Bservice%3D%22inventory-service%22%7D+%3E+50",
+              "labels": {
+                "alertname": "HikariPoolExhausted",
+                "service": "inventory-service",
+                "severity": "critical",
+                "env": "prod",
+                "namespace": "inventory",
+                "team": "inventory",
+                "pod": "inventory-service-7c9d8b-5xq2m",
+                "tier": "tier-1"
+              },
+              "annotations": {
+                "summary": "inventory-service connection pool exhausted",
+                "description": "p99 latency 4.2s, pending connections 64",
+                "runbook_url": "https://runbooks.acme.internal/inventory-service/db-pool",
+                "dashboard_url": "https://grafana.acme.internal/d/inventory-db/inventory-service-db",
+                "query": "hikaricp_connections_pending{service=\"inventory-service\"} > 50",
+                "value": "64",
+                "threshold": "> 50",
+                "owner": "inventory-oncall",
+                "metrics": "{\"hikari_active\": 50, \"hikari_max\": 50, \"hikari_pending\": 64, \"p99_latency_s\": 4.2, \"db_cpu_pct\": 38}",
+                "recent_deploy": "{\"version\": \"v5.8.1\", \"deployed_at\": \"2026-12-07T06:49:00Z\", \"change\": \"logging tweaks\"}",
+                "log_excerpt": "2026-12-12T06:48:02Z WARN  HikariPool-1 - Connection is not available, request timed out after 30000ms\n2026-12-12T06:48:40Z ERROR inventory.sync bulk_v2 batch 1182 holding 48 connections\n2026-12-12T06:49:10Z WARN  HikariPool-1 - Pool stats (total=50, active=50, idle=0, waiting=64)",
+                "customer_impact": "Stock checks are slow; some add-to-cart calls time out"
+              }
+            }
+          ]
+        }),
         ("auth-service intermittent 502 (CloudWatch)", "cloudwatch", {
-            "Type": "Notification", "Message": {
-                "AlarmName": "auth-service-ALB-5xx", "NewStateValue": "ALARM", "StateChangeTime": now(),
-                "AlarmDescription": "warning ALB 502s on auth-service", "NewStateReason": "Threshold crossed: 7 datapoints > 10",
-                "AlarmArn": "arn:aws:cloudwatch:eu-west-1:123456789012:alarm:auth-service-ALB-5xx",
-                "Trigger": {"MetricName": "HTTPCode_Target_5XX_Count", "Dimensions": [{"name": "ServiceName", "value": "auth-service"}]}}}),
+          "Type": "Notification",
+          "MessageId": "5a6b7c8d-0000-4000-8000-000000000001",
+          "TopicArn": "arn:aws:sns:eu-west-1:123456789012:iar-alarms",
+          "Subject": "ALARM: \"auth-service-ALB-5xx\" in EU (Ireland)",
+          "Timestamp": now(),
+          "Message": {
+            "AlarmName": "auth-service-ALB-5xx",
+            "AlarmDescription": "warning ALB 502s on auth-service\nTeam: identity\nOwner: identity-oncall\nTier: tier-1\nRunbook: https://runbooks.acme.internal/auth-service/upstream-502\nDashboard: https://grafana.acme.internal/d/auth-alb/auth-service-alb",
+            "AWSAccountId": "123456789012",
+            "NewStateValue": "ALARM",
+            "OldStateValue": "OK",
+            "NewStateReason": "Threshold crossed: 7 datapoints > 10",
+            "NewStateReasonData": {
+              "version": "1.0",
+              "queryDate": "2026-12-12T06:49:54.000+0000",
+              "statistic": "Sum",
+              "period": 60,
+              "threshold": 10.0,
+              "recentDatapoints": [
+                4.0,
+                12.0,
+                9.0,
+                15.0,
+                11.0,
+                7.0,
+                13.0
+              ]
+            },
+            "StateChangeTime": now(),
+            "Region": "EU (Ireland)",
+            "AlarmArn": "arn:aws:cloudwatch:eu-west-1:123456789012:alarm:auth-service-ALB-5xx",
+            "Trigger": {
+              "MetricName": "HTTPCode_Target_5XX_Count",
+              "Namespace": "AWS/ApplicationELB",
+              "Statistic": "SUM",
+              "Period": 60,
+              "EvaluationPeriods": 7,
+              "ComparisonOperator": "GreaterThanThreshold",
+              "Threshold": 10.0,
+              "Dimensions": [
+                {
+                  "name": "ServiceName",
+                  "value": "auth-service"
+                },
+                {
+                  "name": "LoadBalancer",
+                  "value": "app/auth-prod/50dc6c495c0c9188"
+                },
+                {
+                  "name": "TargetGroup",
+                  "value": "targetgroup/auth-service/943f017f100becff"
+                }
+              ]
+            },
+            "Context": {
+              "cluster": "prod-eu-1",
+              "namespace": "identity",
+              "metrics": {
+                "http_502_rate_pct": 3.1,
+                "target_response_time_p99_ms": 210,
+                "healthy_targets": 3,
+                "unhealthy_targets": 0
+              },
+              "recent_deploy": {
+                "version": "v1.30.2",
+                "deployed_at": "2026-12-03T06:49:00Z",
+                "change": "jwt library patch"
+              },
+              "log_excerpt": [
+                "2026-12-12T06:24:10Z WARN envoy upstream connect error or disconnect/reset before headers. reset reason: connection termination",
+                "2026-12-12T06:31:52Z WARN envoy upstream connect error or disconnect/reset before headers. reset reason: connection termination"
+              ],
+              "affected_endpoints": [
+                "POST /oauth/token",
+                "GET /userinfo"
+              ],
+              "customer_impact": "About 3% of logins fail on the first try and succeed on retry"
+            }
+          }
+        }),
     ]
 
 
@@ -110,6 +349,14 @@ def show_incident(inc: dict) -> None:
     colour = {"AWAITING_APPROVAL": GREEN, "RESOLVED": GREEN, "ESCALATED": YELLOW}.get(inc["status"], RESET)
     print(f"\n{BOLD}{inc['ticket_key']}  {inc['service']}  [{inc['severity']}]{RESET}  status={colour}{inc['status']}{RESET}"
           f"  alerts={inc['alert_count']}  confidence={inc.get('confidence')}")
+    ctx = inc.get("context") or {}
+    if ctx:
+        owner = " / ".join(x for x in (ctx.get("team") and f"team {ctx['team']}", ctx.get("region"), ctx.get("cluster")) if x)
+        print(f"  context    : {owner}  fired at {ctx.get('value', '?')} (threshold {ctx.get('threshold', '?')})")
+        if ctx.get("customer_impact"):
+            print(f"  {DIM}impact     : {ctx['customer_impact']}{RESET}")
+        if ctx.get("runbook_url"):
+            print(f"  {DIM}runbook    : {ctx['runbook_url']}{RESET}")
     print(f"  root cause : {rep.get('root_cause', '-')}")
     for ev in (rep.get("supporting_evidence") or [])[:4]:
         print(f"  {DIM}evidence   : [{ev.get('source')}] {ev.get('claim', '')[:110]}{RESET}")
@@ -153,7 +400,8 @@ def main() -> int:
     for label, source, payload in alerts():
         res = call("POST", "ingestion", f"/v1/alerts/{source}", json=payload)["results"][0]
         fired[res["service"]] = res["alert_id"]
-        print(f"  {label:52s} -> {res['status']}  severity={res['severity']}  fp={res['fingerprint'][:10]}")
+        size = len(json.dumps(payload))
+        print(f"  {label:52s} -> {res['status']}  severity={res['severity']}  fp={res['fingerprint'][:10]}  {size:,} bytes")
     # cascading failure: the checkout-api monitor keeps re-firing; Redis dedup on
     # hash(env + service + condition) folds the storm into the first alert's incident
     label, source, payload = alerts()[0]

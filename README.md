@@ -34,6 +34,7 @@ alert ─▶ ingestion ─▶ Kafka ─▶ orchestrator ─▶ executor (LangGra
 3. [Architecture](#architecture)
 4. [How it maps to the system diagram](#how-it-maps-to-the-system-diagram)
 5. [Services and APIs](#services-and-apis)
+   - [Rich alert context](#rich-alert-context)
    - [Alert dedup in Redis: one incident per alert storm](#alert-dedup-in-redis-one-incident-per-alert-storm)
    - [Incident IDs: time-ordered UUIDs (UUIDv7)](#incident-ids-time-ordered-uuids-uuidv7)
 6. [LLM providers and the 403 fallback](#llm-providers-and-the-403-fallback)
@@ -130,7 +131,11 @@ plus a duplicate:
 | auth-service intermittent 502 | CloudWatch | One pod sits on a node whose conntrack table is full; nothing the AI can see correlates | Critic runs 3 rounds, confidence stays low → **escalated to on-call** → on-call finds the node problem, proposes a **rolling restart**, approves it → verified, resolved |
 | checkout-api page re-fired 5 times | PagerDuty | Alert storm from the same failure | **Deduplicated** in Redis on hash(env, service, condition): one incident, alert count 6 |
 
-For each incident it prints the root cause, evidence, recommended action, critic trace
+Each alert is a full vendor payload of about 2 KB: labels, owner team, region and cluster,
+runbook and dashboard links, the query and value that fired, a metrics snapshot, the last
+deploy and a few log lines (see [Rich alert context](#rich-alert-context)).
+
+For each incident it prints the owner and context, root cause, evidence, recommended action, critic trace
 and the **LLM provider path**, for example:
 
 ```
@@ -217,7 +222,7 @@ Every service exposes `GET /healthz` (liveness), `GET /readyz` (dependencies),
 `GET /metrics` (Prometheus) and `GET /docs` (OpenAPI).
 
 **ingestion :8001**
-* `POST /v1/alerts/{source}` – source is `pagerduty`, `datadog`, `cloudwatch`, `alertmanager`, `zenduty` or `generic`. Optional header `X-IAR-Signature: sha256=<hmac>` when `WEBHOOK_SECRET` is set.
+* `POST /v1/alerts/{source}` – source is `pagerduty`, `datadog`, `cloudwatch`, `alertmanager`, `zenduty` or `generic`. Optional header `X-IAR-Signature: sha256=<hmac>` when `WEBHOOK_SECRET` is set. Bodies up to `MAX_ALERT_BODY_BYTES` (1 MiB) and `MAX_ALERTS_PER_REQUEST` (500); above that HTTP 413.
 * `GET /v1/alerts/{alert_id}`, `GET /v1/sources`
 * `GET /v1/dedup/{fingerprint}` – the open Redis dedup window: first alert, count, first and last seen, seconds until it closes
 
@@ -246,6 +251,45 @@ Every service exposes `GET /healthz` (liveness), `GET /readyz` (dependencies),
 
 **actuator :8008**
 * `POST /actions/execute` `{"action_id": "...", "approval_token": "..."}` (called by iar-chat) · `GET /tools` · `GET /audit`
+
+### Rich alert context
+
+Monitoring tools send much more than a title, and the platform keeps it. Each normalizer
+maps its vendor's fields onto one `AlertContext` (`iar_common/models.py`):
+
+| Field | Examples of where it comes from |
+|---|---|
+| `region`, `cluster`, `namespace`, `host` | Datadog tags, Alertmanager labels, the CloudWatch alarm ARN, PagerDuty custom details |
+| `team`, `owner`, `tier` | tags and labels, PagerDuty teams, `Team:` / `Owner:` lines in a CloudWatch alarm description |
+| `runbook_url`, `dashboard_url`, `source_url`, `links` | annotations, Datadog `snapshot` / `link`, PagerDuty `html_url`, links written in the description |
+| `query`, `threshold`, `value` | Datadog `alert_query` / `alert_status`, Prometheus `generatorURL` and annotations, the CloudWatch trigger and its recent datapoints |
+| `metrics` | a snapshot of related numbers (JSON objects, or JSON strings in Alertmanager annotations) |
+| `recent_deploy` | the last deploy the monitoring tool knows of |
+| `log_excerpt`, `affected_endpoints`, `customer_impact` | a few log lines, the routes hit, what users see |
+| `extra` | vendor fields with no slot above (AWS account, Datadog scope ...) |
+
+Where it is used:
+
+* **Stored:** `alerts.context` and `alerts.annotations` keep what each alert sent;
+  `incidents.context` keeps the merged context of every alert grouped into the incident
+  (newer values and metrics win, log lines are appended). `GET /incidents` adds `team`,
+  `region` and `runbook_url`; `GET /incidents/{id}` and `GET /v1/alerts/{id}` return it all.
+* **Tickets and pages:** the ticket description lists where it runs, the owner, the
+  customer impact, the value that fired, metrics, the last deploy, log lines and the
+  runbook and dashboard links. Pages go to the owner team's channel (`#oncall-<team>`)
+  with the runbook link.
+* **AI prompts:** triage (classify, specialists, synthesis), the critic and IAR Chat see a
+  compact `context` block. The prompts treat it as a hint to corroborate with live tool
+  evidence, never as proof on its own.
+* **Dashboard:** a Team / region column and the context in the incident detail.
+
+Everything is bounded so a big payload cannot blow the agents' token budget: 20 log lines
+and links, 30 metrics and 500 characters per value are kept, and prompts get the newest 8
+log lines. Webhook bodies above `MAX_ALERT_BODY_BYTES` (1 MiB) or with more than
+`MAX_ALERTS_PER_REQUEST` (500) alerts get HTTP 413, chunked uploads included. The
+Kubernetes ingress allows 2 MiB, above that limit. Accepted body sizes are in the
+`iar_alert_payload_bytes` histogram. The samples in `scripts/samples/` are full examples
+of each vendor's format (about 1 to 3 KB each).
 
 ### Alert dedup in Redis: one incident per alert storm
 
@@ -380,6 +424,7 @@ All services read the same environment variables (`libs/common/iar_common/config
 | `CRITIC_MAX_ITERATIONS` | 3 | Critic loop limit before escalation |
 | `AGENT_MAX_STEPS`, `AGENT_MAX_TOOL_CALLS`, `AGENT_MAX_LLM_CALLS`, `AGENT_CONTEXT_TOKEN_BUDGET` | 12, 12, 15, 6000 | Per-incident budgets |
 | `EXECUTOR_TOPICS` | `incidents.p1,incidents.p2,incidents.p3` | Which priority lanes an executor consumes |
+| `MAX_ALERT_BODY_BYTES` / `MAX_ALERTS_PER_REQUEST` | 1048576 / 500 | Largest webhook body and most alerts per request (HTTP 413 above) |
 | `DEDUP_TTL_SECONDS` | 900 | Quiet time that closes a dedup window; each repeat of the alert slides it |
 | `DEDUP_MAX_WINDOW_SECONDS` | 3600 | Longest a dedup window can stay open after the first alert |
 | `CORRELATION_WINDOW_SECONDS` | 600 | One open incident per (env, service) within this window |
@@ -471,7 +516,8 @@ KEDA and the External Secrets Operator, and add a RoleBinding in
 
 ```bash
 make dev     # uv sync: .venv with every workspace package + pytest + ruff, from uv.lock
-make test    # 48 tests: normalizers, Redis dedup windows (storm, slide, cap, release),
+make test    # 64 tests: normalizers and rich alert context, body size limits, Redis
+             # dedup windows (storm, slide, cap, release),
              # 403 fallback with a real ChatOpenAI client, LangGraph triage/critic/chat
              # flows, UUIDv7 IDs, approval tokens, manifest checks. No Docker needed.
 make lint
@@ -550,7 +596,8 @@ curl -X POST localhost:8001/v1/alerts/generic -H 'content-type: application/json
   "service": "checkout-api", "title": "checkout-api p99 latency above 2s", "severity": "critical", "environment": "prod"}'
 ```
 
-Sample payloads for every vendor are in `scripts/samples/`. Point real webhooks at
+Full sample payloads for every vendor, with labels, owner, runbook, metrics, last deploy and
+log lines, are in `scripts/samples/`. Point real webhooks at
 `https://<ingress-host>/v1/alerts/<source>`.
 
 The simulated estate knows `checkout-api`, `payments-service`, `inventory-service` and
@@ -574,7 +621,7 @@ the simulator until you wire your own systems into `services/tools/tools/live.py
 ## Observability
 
 * Prometheus metrics on `/metrics` of every service, including
-  `iar_alerts_received_total`, `iar_alerts_deduplicated_total`, `iar_alert_storm_size`, `iar_ttfa_seconds`
+  `iar_alerts_received_total`, `iar_alert_payload_bytes`, `iar_alerts_deduplicated_total`, `iar_alert_storm_size`, `iar_ttfa_seconds`
   (time to first action per severity), `iar_sla_breaches_total`, `iar_llm_calls_total`,
   `iar_llm_fallbacks_total{provider,reason}`, `iar_llm_latency_seconds`,
   `iar_critic_runs_total`, `iar_approvals_total`, `iar_actions_total`.

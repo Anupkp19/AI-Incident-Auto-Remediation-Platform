@@ -174,11 +174,21 @@ async def post_notification(n: NotifyIn) -> dict[str, bool]:
 
 @app.post("/oncall/page")
 async def page_oncall(p: PageIn) -> dict[str, Any]:
-    text = f"PAGE on-call ({p.severity}) incident {p.incident_id} {p.ticket_key or ''}: {p.reason}"
-    delivered = await notify("#oncall", text)
+    # route the page with the alert context: owner team's channel, runbook and dashboard
+    row = await db.fetchrow("SELECT context FROM incidents WHERE id=%s", p.incident_id)
+    ctx = (row or {}).get("context") or {}
+    team = ctx.get("team")
+    channel = f"#oncall-{team}" if team else "#oncall"
+    extra = "".join(f" | {label}: {ctx[k]}" for label, k in (("owner", "owner"), ("runbook", "runbook_url"),
+                                                               ("dashboard", "dashboard_url")) if ctx.get(k))
+    text = f"PAGE on-call ({p.severity}) incident {p.incident_id} {p.ticket_key or ''}: {p.reason}{extra}"
+    delivered = await notify(channel, text)
     if p.ticket_key:
-        await add_comment(p.ticket_key, CommentIn(author="iar-ticketing", kind="escalation", body=f"Escalated to on-call: {p.reason}"))
-    return {"paged": True, "delivered": delivered}
+        body = f"Escalated to on-call{f' ({team})' if team else ''}: {p.reason}"
+        if ctx.get("runbook_url"):
+            body += f"\nRunbook: {ctx['runbook_url']}"
+        await add_comment(p.ticket_key, CommentIn(author="iar-ticketing", kind="escalation", body=body))
+    return {"paged": True, "delivered": delivered, "channel": channel}
 
 
 @app.get("/notifications")

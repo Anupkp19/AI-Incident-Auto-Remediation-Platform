@@ -27,6 +27,9 @@ data:
   DEDUP_TTL_SECONDS: "900"
   DEDUP_MAX_WINDOW_SECONDS: "3600"
   CORRELATION_WINDOW_SECONDS: "600"
+  # webhook body limits for rich alert payloads; keep below the ingress proxy-body-size (2m)
+  MAX_ALERT_BODY_BYTES: "1048576"
+  MAX_ALERTS_PER_REQUEST: "500"
   CONFIDENCE_THRESHOLD: "0.8"
   CRITIC_MAX_ITERATIONS: "3"
   AGENT_MAX_LLM_CALLS: "15"

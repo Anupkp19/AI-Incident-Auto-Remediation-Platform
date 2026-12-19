@@ -26,7 +26,7 @@ from iar_common.http import ServiceClient
 from iar_common.llm import AllProvidersFailedError, Budget, BudgetExceededError, LLMRouter
 from iar_common.logging import get_logger
 from iar_common.memory import MemoryStore
-from iar_common.models import IncidentStatus, Postmortem, ProposedAction, RollingSummary, new_id
+from iar_common.models import AlertContext, IncidentStatus, Postmortem, ProposedAction, RollingSummary, new_id
 from iar_common.service import create_app
 from iar_common.store import IncidentStore
 
@@ -99,7 +99,10 @@ async def _incident_or_404(incident_id: str) -> dict[str, Any]:
 
 def _incident_view(inc: dict[str, Any]) -> dict[str, Any]:
     keep = ("id", "title", "service", "environment", "severity", "status", "ticket_key", "confidence", "triage_report", "created_at")
-    return {k: inc.get(k) for k in keep}
+    view = {k: inc.get(k) for k in keep}
+    if inc.get("context"):  # owner, runbook, dashboard, metrics and logs the monitoring tool sent
+        view["context"] = AlertContext.model_validate(inc["context"]).for_prompt(max_log_lines=5)
+    return view
 
 
 @app.post("/sessions")

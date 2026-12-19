@@ -53,3 +53,34 @@ def command_for(a: dict[str, Any]) -> str:
     if a["tool"] == "update_database":
         return f"# pre-approved database operation '{p.get('operation', '<operation>')}' (actuator allow-list only)"
     return "# no-op"
+
+
+def context_lines(ctx: dict[str, Any] | None) -> list[str]:
+    """Human-readable summary of an alert/incident context for tickets and pages."""
+    c = ctx or {}
+    out = []
+    where = ", ".join(f"{k} {c[k]}" for k in ("region", "cluster", "namespace") if c.get(k))
+    if where:
+        out.append(f"Where: {where}")
+    who = ", ".join(x for x in (c.get("team") and f"team {c['team']}", c.get("owner") and f"owner {c['owner']}",
+                                c.get("tier")) if x)
+    if who:
+        out.append(f"Owner: {who}")
+    if c.get("customer_impact"):
+        out.append(f"Impact: {c['customer_impact']}")
+    if c.get("affected_endpoints"):
+        out.append("Endpoints: " + ", ".join(c["affected_endpoints"][:5]))
+    if c.get("value") or c.get("threshold"):
+        out.append(f"Fired at: {c.get('value', '?')} (threshold {c.get('threshold', '?')})")
+    if c.get("metrics"):
+        out.append("Metrics: " + ", ".join(f"{k}={v}" for k, v in list(c["metrics"].items())[:8]))
+    d = c.get("recent_deploy") or {}
+    if d:
+        out.append(f"Last deploy (per alert): {d.get('version', '?')} at {d.get('deployed_at', '?')} {d.get('change', '')}".rstrip())
+    if c.get("log_excerpt"):
+        out.append("Log excerpt:")
+        out.extend(f"  {line}" for line in c["log_excerpt"][-5:])
+    for label, key in (("Runbook", "runbook_url"), ("Dashboard", "dashboard_url"), ("Source", "source_url")):
+        if c.get(key):
+            out.append(f"{label}: {c[key]}")
+    return out

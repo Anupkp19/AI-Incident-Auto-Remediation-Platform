@@ -27,10 +27,11 @@ from iar_common.bus import EventBus, Topics
 from iar_common.config import SLA_SECONDS, get_settings
 from iar_common.db import Database, Jsonb
 from iar_common.dedup import release as release_dedup
+from iar_common.formatting import context_lines
 from iar_common.http import ServiceClient
 from iar_common.logging import bind_context, clear_context, get_logger
 from iar_common.memory import MemoryStore
-from iar_common.models import IncidentStatus, Severity, new_id
+from iar_common.models import AlertContext, IncidentStatus, Severity, new_id
 from iar_common.service import create_app
 from iar_common.store import INCIDENT_COLUMNS, IncidentStore
 
@@ -82,6 +83,9 @@ async def handle_alert(ev: dict[str, Any]) -> None:
                WHERE id=%s""",
             upgrade, severity.value, SLA_SECONDS[severity.value], iid)
         await db.execute("UPDATE alerts SET incident_id=%s WHERE id=%s", iid, alert_id)
+        if ev.get("context"):  # fold the newer alert's context in (fresh metrics, more log lines)
+            merged = AlertContext.model_validate(existing.get("context") or {}).merged_with(AlertContext.model_validate(ev["context"]))
+            await db.execute("UPDATE incidents SET context=%s WHERE id=%s", Jsonb(merged.model_dump(mode="json", exclude_defaults=True)), iid)
         await memory.record_event(iid, f"{reason}_alert", {"alert_id": alert_id, "title": ev["title"], "severity": severity.value,
                                                            **({"dedup_count": ev["dedup_count"]} if ev.get("dedup_count") else {})})
         ALERTS_GROUPED.labels(reason).inc()
@@ -94,18 +98,22 @@ async def handle_alert(ev: dict[str, Any]) -> None:
     try:
         deadline = datetime.now(UTC) + timedelta(seconds=SLA_SECONDS[severity.value])
         await db.execute(
-            """INSERT INTO incidents (id, service, fingerprint, title, description, severity, status, environment, labels, sla_deadline)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            """INSERT INTO incidents (id, service, fingerprint, title, description, severity, status, environment, labels,
+                                      context, sla_deadline)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
             iid, service, ev["fingerprint"], ev["title"], ev.get("description", ""), severity.value,
-            IncidentStatus.OPEN.value, env, Jsonb(ev.get("labels", {})), deadline)
+            IncidentStatus.OPEN.value, env, Jsonb(ev.get("labels", {})), Jsonb(ev.get("context") or {}), deadline)
         await db.execute("UPDATE alerts SET incident_id=%s WHERE id=%s", iid, alert_id)
         await redis.set(corr_key(env, service), iid, ex=settings.correlation_window_seconds)
         INCIDENTS_OPENED.labels(severity.value).inc()
+        ctx = ev.get("context") or {}
         await memory.record_event(iid, "incident_opened", {"alert_id": alert_id, "source": ev.get("source"),
-                                                           "severity": severity.value, "sla_deadline": deadline.isoformat()})
+                                                           "severity": severity.value, "sla_deadline": deadline.isoformat(),
+                                                           **{k: ctx[k] for k in ("team", "region", "runbook_url") if ctx.get(k)}})
         try:
+            description = "\n".join([ev.get("description", ""), *context_lines(ev.get("context"))]).strip()
             t = await ticketing.post_json("/tickets", {"incident_id": iid, "title": f"[{severity.value}] {service}: {ev['title']}",
-                                                       "severity": severity.value, "description": ev.get("description", "")})
+                                                       "severity": severity.value, "description": description})
             await db.execute("UPDATE incidents SET ticket_key=%s WHERE id=%s", t["key"], iid)
             await memory.record_event(iid, "ticket_created", {"ticket_key": t["key"]})
         except Exception as exc:  # noqa: BLE001 - ticketing outage must not block triage
@@ -176,7 +184,9 @@ async def dashboard() -> str:
 
 @app.get("/incidents")
 async def list_incidents(status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
-    cols = "id, ticket_key, service, title, severity, status, category, confidence, alert_count, escalated, created_at, first_action_at, resolved_at, llm_providers"
+    cols = ("id, ticket_key, service, title, severity, status, category, confidence, alert_count, escalated, created_at, "
+            "first_action_at, resolved_at, llm_providers, context->>'team' AS team, context->>'region' AS region, "
+            "context->>'runbook_url' AS runbook_url")
     if status:
         return await db.fetch(f"SELECT {cols} FROM incidents WHERE status=%s ORDER BY created_at DESC LIMIT %s", status, limit)
     return await db.fetch(f"SELECT {cols} FROM incidents ORDER BY created_at DESC LIMIT %s", limit)

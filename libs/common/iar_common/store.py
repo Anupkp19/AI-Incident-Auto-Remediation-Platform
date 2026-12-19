@@ -11,7 +11,7 @@ from .models import IncidentStatus
 INCIDENT_COLUMNS = (
     "id, ticket_key, service, fingerprint, title, description, severity, status, category, environment, "
     "sla_deadline, first_action_at, created_at, updated_at, resolved_at, escalated, alert_count, "
-    "triage_report, critic_report, llm_providers, confidence, labels"
+    "triage_report, critic_report, llm_providers, confidence, labels, context"
 )
 
 
