@@ -7,7 +7,9 @@ approval, applies the fix, verifies it and writes the postmortem.
 It is built as **eight Python microservices** around **Kafka**, **Redis** and
 **PostgreSQL + pgvector**, with the agent workflows written in **LangGraph** and every LLM
 call routed through **LangChain** with automatic **provider fallback when a vendor returns
-403** (or any other failure).
+403** (or any other failure). Alerts keep the full context their monitoring tool sends
+(owner, runbook, metrics, last deploy, log lines), and an alert storm from a cascading
+failure is deduplicated in Redis into one incident.
 
 ```
 alert ─▶ ingestion ─▶ Kafka ─▶ orchestrator ─▶ executor (LangGraph triage, parallel agents)
